@@ -539,7 +539,8 @@ else
 
         # Auto-generate for token/secret/password/key fields (if placeholder)
         if [[ "$value" =~ ^your- ]] || [[ "$value" =~ placeholder ]] || [[ "$value" =~ CHANGE_ME ]]; then
-          lower_key="${key,,}"
+          # tr instead of ${key,,}: macOS ships bash 3.2, which lacks ,, expansion
+          lower_key="$(printf '%s' "$key" | tr '[:upper:]' '[:lower:]')"
           if [[ "$lower_key" =~ (token|secret|password|key|pass) ]] && \
              [[ ! "$lower_key" =~ (cloudflare|s3_key|s3_secret|s3_bucket) ]]; then
             generated=$(openssl rand -hex 32 2>/dev/null || python3 -c "import secrets; print(secrets.token_hex(32))")
@@ -558,6 +559,7 @@ else
         echo "$line"
       done < "$ENV_TEMPLATE" > "$ENV_FILE"
 
+      chmod 600 "$ENV_FILE"  # owner-only: the file holds generated secrets
       success ".env generated at $ENV_FILE"
       warn "Review .env and fill in any # TODO entries before deploying."
     fi

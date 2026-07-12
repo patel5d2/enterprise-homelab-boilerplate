@@ -84,9 +84,9 @@ def run(
                     env_vars = {}
 
                 if env_vars:
-                    from ...core.secrets import load_or_create_env
+                    from ...core.secrets import write_env
 
-                    load_or_create_env(str(env_file), env_vars)
+                    write_env(env_vars, env_file)
                     console.print("[green]✓ Generated .env file from configuration[/green]")
                 else:
                     # Fallback to template copy

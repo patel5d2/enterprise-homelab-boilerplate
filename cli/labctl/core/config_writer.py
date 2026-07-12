@@ -31,9 +31,9 @@ def save_config_to_yaml(config_data: dict, config_path: Path) -> None:
         processed_services = {}
 
         for service_id, service_config in services.items():
-            if hasattr(service_config, "dict"):
+            if hasattr(service_config, "model_dump"):
                 # Pydantic model - convert to dict
-                processed_services[service_id] = service_config.dict(exclude_unset=True)
+                processed_services[service_id] = service_config.model_dump(exclude_unset=True)
             elif isinstance(service_config, dict):
                 # Already a dict
                 processed_services[service_id] = service_config
@@ -87,7 +87,7 @@ def save_labconfig_to_yaml(lab_config, config_path: Path) -> None:
         config_path: Path where to save the configuration
     """
     # Convert LabConfig to dict
-    config_dict = lab_config.dict(exclude_unset=True)
+    config_dict = lab_config.model_dump(exclude_unset=True)
 
     # Handle enum serialization
     if "profile" in config_dict and hasattr(config_dict["profile"], "value"):

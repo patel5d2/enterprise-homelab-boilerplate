@@ -9,6 +9,7 @@ Changes vs legacy:
   • Idempotent: existing values loaded as defaults, Enter keeps them
 """
 
+import os
 from pathlib import Path
 from typing import Optional
 
@@ -19,6 +20,7 @@ from rich.table import Table
 
 from ...core.config_writer import save_config_to_yaml
 from ...core.exceptions import HomeLabError
+from ...core.secrets import SECRET_FILE_MODE
 from ...core.services.schema import load_service_schemas
 from ..wizard.orchestrator import WizardOrchestrator
 
@@ -176,7 +178,11 @@ def _merge_env_file(env_path: Path, new_vars: dict) -> None:
             added += 1
 
     env_path.parent.mkdir(parents=True, exist_ok=True)
-    env_path.write_text("\n".join(lines) + "\n")
+    # Owner-only permissions: .env holds secrets (matches core.secrets.write_env)
+    fd = os.open(env_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, SECRET_FILE_MODE)
+    os.chmod(env_path, SECRET_FILE_MODE)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
 
 
 def _create_directories(base_path: Path) -> None:

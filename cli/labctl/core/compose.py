@@ -511,6 +511,8 @@ class ComposeGenerator:
         result = result.replace("${service}", service_id)
         result = result.replace("${SERVICE_ID}", service_id)
         result = result.replace("${DOMAIN}", self._get_domain())
+        result = result.replace("${global:domain}", self._get_domain())
+        result = result.replace("${global:email}", self._get_email())
 
         # Handle environment variable references
         env_pattern = r"\$\{ENV:([^}]+)\}"
@@ -637,6 +639,17 @@ class ComposeGenerator:
             return self.config.core.domain
         else:
             return "homelab.local"
+
+    def _get_email(self) -> str:
+        """Get the admin email from config"""
+        if isinstance(self.config, LabConfig):
+            return self.config.core.email
+        elif isinstance(self.config, dict) and "core" in self.config:
+            return self.config["core"].get("email", "admin@example.com")
+        elif hasattr(self.config, "core"):
+            return self.config.core.email
+        else:
+            return "admin@example.com"
 
     def _register_volumes(self, service_id: str, volumes: List[str]) -> None:
         """Register named volumes for the compose file"""
