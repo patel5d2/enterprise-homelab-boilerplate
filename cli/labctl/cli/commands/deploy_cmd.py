@@ -3,7 +3,6 @@ Deploy command - orchestrates service deployment
 """
 
 import subprocess
-import time
 from pathlib import Path
 from typing import List, Optional
 
@@ -190,73 +189,6 @@ def _deploy_compose_stack(
         # Must raise: a swallowed failure here still printed "Deployment completed
         # successfully" with nothing running.
         raise DeploymentError(f"docker compose up failed: {(e.stderr or e.stdout or '').strip()}")
-
-
-def _wait_for_services(config: Config, timeout: int) -> None:
-    """Wait for services to become healthy"""
-
-    console.print("[dim]Waiting for services to become ready...[/dim]")
-
-    start_time = time.time()
-    while time.time() - start_time < timeout:
-        try:
-            # Check Docker containers are running
-            result = subprocess.run(
-                ["docker", "ps", "--format", "{{.Names}}\\t{{.Status}}"],
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-
-            running_containers = []
-            for line in result.stdout.strip().split("\n"):
-                if line and "Up" in line:
-                    name = line.split("\t")[0]
-                    running_containers.append(name)
-
-            # Check if key services are running
-            required_services = ["traefik"]
-
-            if isinstance(config, LabConfig):
-                # V2 Config
-                enabled_services = config.get_enabled_services()
-                if "gitlab" in enabled_services:
-                    required_services.append("gitlab")
-                if "monitoring" in enabled_services:
-                    required_services.extend(["prometheus", "grafana"])
-                if "postgresql" in enabled_services:
-                    # Container name is usually postgres or postgresql
-                    required_services.append("postgres")
-                if "vaultwarden" in enabled_services:
-                    required_services.append("vaultwarden")
-            else:
-                # Legacy Config
-                if config.gitlab.enabled or config.ci_cd.gitlab:
-                    required_services.append("gitlab")
-                if config.monitoring.enabled:
-                    required_services.extend(["prometheus", "grafana"])
-                if config.databases.postgresql:
-                    required_services.append("postgres")
-                if config.passwords.vaultwarden:
-                    required_services.append("vaultwarden")
-
-            all_running = True
-            for service in required_services:
-                # Check partial match because container names might have prefixes/suffixes
-                if not any(service in container for container in running_containers):
-                    all_running = False
-                    break
-
-            if all_running:
-                console.print("[green]✓ All core services are running![/green]")
-                return
-
-            time.sleep(10)
-
-        except Exception:
-            time.sleep(10)
-
-    console.print(f"[yellow]⚠️ Some services may still be starting after {timeout}s[/yellow]")
 
 
 def _show_deployment_info(config: Config, compose_path: Path) -> None:

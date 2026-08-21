@@ -138,3 +138,52 @@ jobs:
 
       - name: Run smoke tests inside container
         run: docker run --rm homelab-smoke-test
+
+  # ── Real deploy smoke test ──────────────────────────────────────────────────
+  # The only job that actually starts containers. `docker compose config` cannot
+  # catch a depends_on naming a service that does not exist, or a healthcheck
+  # that never passes — both only fail at `up`.
+  deploy-smoke:
+    name: Deploy smoke test (preset minimal)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install package
+        run: pip install -e "."
+
+      - name: Generate the minimal stack
+        run: |
+          labctl init --non-interactive --preset minimal
+          labctl build
+
+      # labctl deploy creates the external traefik network, points --env-file at
+      # the generated .env, and passes compose's own --wait, so an unhealthy
+      # container fails this step.
+      - name: Deploy and wait for healthy
+        run: labctl deploy --timeout 180
+
+      - name: Traefik routes to the app
+        run: |
+          code=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 15 \
+            -H 'Host: uptime.homelab.local' https://localhost/)
+          echo "HTTP $code"
+          # 200 or a redirect to the app's own setup page both prove the route
+          # resolved; 404 means Traefik has no router for that host.
+          case "$code" in 200 | 30?) ;; *) exit 1 ;; esac
+
+      - name: Container state and logs
+        if: always()
+        run: |
+          docker ps -a
+          docker compose -f compose/docker-compose.yml logs --tail=60 || true
+
+      - name: Tear down
+        if: always()
+        run: docker compose --env-file .env -f compose/docker-compose.yml down -v
