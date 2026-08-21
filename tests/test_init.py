@@ -3,10 +3,6 @@ Tests for labctl init command (Phase 2 wizard).
 """
 
 from pathlib import Path
-from unittest.mock import MagicMock, patch
-
-import pytest
-import yaml
 
 PROJECT_ROOT = Path(__file__).parent.parent
 

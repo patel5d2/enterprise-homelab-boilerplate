@@ -4,7 +4,6 @@ import stat
 import string
 
 import pytest
-
 from labctl.core.secrets import (
     SecretGenerationError,
     create_backup_env,

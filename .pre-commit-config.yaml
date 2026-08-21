@@ -1,0 +1,29 @@
+# Pre-commit hooks — the same three checks CI runs, before you push.
+#
+#   make hooks     # one-time install
+#   git commit     # hooks now run on staged files
+#
+# language: system deliberately reuses the venv's black/isort/flake8 rather than
+# pinning mirror revs here. The versions then come from pyproject.toml's [dev]
+# extra, which is also what CI installs — one source of truth, no drift between
+# `make lint`, `git commit`, and the CI job.
+repos:
+  - repo: local
+    hooks:
+      - id: black
+        name: black
+        entry: black
+        language: system
+        types: [python]
+
+      - id: isort
+        name: isort
+        entry: isort
+        language: system
+        types: [python]
+
+      - id: flake8
+        name: flake8
+        entry: flake8
+        language: system
+        types: [python]

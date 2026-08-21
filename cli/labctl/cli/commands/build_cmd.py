@@ -10,9 +10,10 @@ import yaml
 from rich.console import Console
 from rich.progress import Progress
 
-from ...core.compose import ComposeGenerator
+from ...core.compose import COMPOSE_DIR, ComposeGenerator
 from ...core.config import Config, LabConfig
 from ...core.exceptions import HomeLabError
+from ...core.terraform import save_dns_tf
 
 console = Console()
 
@@ -48,7 +49,7 @@ def run(
     if output_dir:
         output_path = Path(output_dir)
     else:
-        output_path = config_path.parent / "compose"
+        output_path = COMPOSE_DIR
 
     output_path.mkdir(parents=True, exist_ok=True)
 
@@ -85,10 +86,28 @@ def run(
         console.print("\n[green]✅ Docker Compose configuration built successfully![/green]")
         console.print(f"[dim]✓ Created {compose_file.name}[/dim]")
         console.print(f"[dim]✓ Created {env_file.name}[/dim]")
+        _write_terraform_dns(compose_file)
         _show_next_steps(config, output_path)
 
     except Exception as e:
         raise HomeLabError(f"Build failed: {str(e)}")
+
+
+def _write_terraform_dns(compose_file: Path) -> None:
+    """Regenerate terraform/dns.tf.json from the compose file just written.
+
+    Skipped when there is no terraform/ directory — the DNS records are only
+    useful alongside the provider config that lives there.
+    """
+    terraform_dir = Path("terraform")
+    if not (terraform_dir / "main.tf").exists():
+        return
+
+    with open(compose_file, "r") as f:
+        compose = yaml.safe_load(f)
+
+    count = save_dns_tf(compose, terraform_dir / "dns.tf.json")
+    console.print(f"[dim]✓ Created terraform/dns.tf.json ({count} DNS records)[/dim]")
 
 
 def _show_next_steps(config, output_path: Path) -> None:

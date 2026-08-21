@@ -4,10 +4,10 @@ Configuration management for Home Lab CLI
 
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 import yaml
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class CoreConfig(BaseModel):
@@ -108,6 +108,22 @@ class ProxyConfig(BaseModel):
     caddy: bool = Field(default=False, description="Enable Caddy")
 
 
+class MonitoringConfig(BaseModel):
+    """Monitoring stack (Prometheus + Grafana) — v1 section"""
+
+    enabled: bool = Field(default=True, description="Enable Prometheus + Grafana")
+    retention: str = Field(default="30d", description="Prometheus data retention")
+    prometheus_port: int = Field(default=9090, description="Prometheus port", ge=1, le=65535)
+    grafana_port: int = Field(default=3000, description="Grafana port", ge=1, le=65535)
+
+
+class VaultConfig(BaseModel):
+    """HashiCorp Vault configuration — v1 section"""
+
+    enabled: bool = Field(default=False, description="Enable HashiCorp Vault")
+    auto_unseal: bool = Field(default=True, description="Enable auto-unseal")
+
+
 # === New V2 Configuration Models ===
 
 
@@ -119,7 +135,17 @@ class Profile(str, Enum):
 
 
 class BaseServiceConfig(BaseModel):
-    """Base configuration for all services"""
+    """Configuration for any service.
+
+    Deliberately schema-agnostic: the per-service fields (ports, passwords,
+    subdomains, …) are declared once in ``config/services-v2/<id>.yaml`` and
+    validated against that schema by ``labctl validate``. ``extra="allow"``
+    lets them through untouched — with pydantic's default ``extra="ignore"``
+    every answer the wizard collected was silently dropped before the compose
+    generator ever saw it.
+    """
+
+    model_config = ConfigDict(extra="allow")
 
     enabled: bool = Field(default=False, description="Whether the service is enabled")
     custom_env: Dict[str, str] = Field(
@@ -130,206 +156,6 @@ class BaseServiceConfig(BaseModel):
     profile_overrides: Dict[str, Any] = Field(
         default_factory=dict, description="Profile-specific overrides"
     )
-
-
-class TraefikConfig(BaseServiceConfig):
-    """Traefik reverse proxy configuration"""
-
-    enabled: bool = Field(default=True)  # Traefik is typically always enabled
-    domain: str = Field(..., description="Primary domain")
-    email: str = Field(..., description="Email for ACME certificates")
-    acme_environment: str = Field(
-        default="production", description="ACME environment (staging/production)"
-    )
-    dns_provider: str = Field(default="cloudflare", description="DNS provider for challenges")
-    dns_provider_type: str = Field(
-        default="token", description="DNS provider auth type (token/global_key)"
-    )
-    wildcard_enabled: bool = Field(default=True, description="Enable wildcard certificates")
-    dashboard_enabled: bool = Field(default=True, description="Enable Traefik dashboard")
-    dashboard_username: str = Field(default="admin", description="Dashboard username")
-    dashboard_password: Optional[str] = Field(default=None, description="Dashboard password")
-    dashboard_subdomain: str = Field(default="traefik", description="Dashboard subdomain")
-    dashboard_auth_hash: Optional[str] = Field(default=None, description="Dashboard auth hash")
-    hsts_enabled: bool = Field(default=True, description="Enable HSTS headers")
-    https_redirect: bool = Field(default=True, description="Force HTTPS redirects")
-    ipv6_enabled: bool = Field(default=False, description="Enable IPv6 support")
-
-
-class PostgresConfig(BaseServiceConfig):
-    """PostgreSQL database configuration"""
-
-    port: int = Field(default=5432, description="PostgreSQL port", ge=1, le=65535)
-    superuser: str = Field(default="postgres", description="Superuser username")
-    databases: List[str] = Field(default_factory=list, description="Additional databases to create")
-    max_connections: int = Field(default=100, description="Maximum connections", ge=10, le=1000)
-    shared_buffers: str = Field(default="128MB", description="Shared buffers setting")
-    backup_enabled: bool = Field(default=True, description="Enable automated backups")
-    backup_schedule: str = Field(default="0 2 * * *", description="Backup cron schedule")
-
-
-class RedisConfig(BaseServiceConfig):
-    """Redis configuration"""
-
-    port: int = Field(default=6379, description="Redis port", ge=1, le=65535)
-    persistence: str = Field(
-        default="rdb",
-        description="Persistence mode (rdb/aof/both)",
-        pattern=r"^(rdb|aof|both)$",
-    )
-    maxmemory: Optional[str] = Field(default=None, description="Maximum memory limit")
-    maxmemory_policy: str = Field(default="allkeys-lru", description="Memory eviction policy")
-    save_interval: str = Field(default="900 1", description="RDB save interval")
-
-
-class MonitoringConfig(BaseServiceConfig):
-    """Monitoring stack configuration (Prometheus + Grafana)"""
-
-    prometheus_retention: str = Field(default="30d", description="Prometheus data retention")
-    external_port: int = Field(
-        default=9090, description="External port for Prometheus", ge=1, le=65535
-    )
-    grafana_port: int = Field(default=3000, description="Grafana port", ge=1, le=65535)
-    grafana_admin_user: str = Field(default="admin", description="Grafana admin username")
-    alerting_enabled: bool = Field(default=True, description="Enable alerting rules")
-    provisioning_enabled: bool = Field(default=True, description="Enable dashboards provisioning")
-
-
-class PiholeConfig(BaseServiceConfig):
-    """Pi-hole DNS server configuration"""
-
-    upstream_dns: List[str] = Field(
-        default_factory=lambda: ["8.8.8.8", "8.8.4.4"],
-        description="Upstream DNS servers",
-    )
-    web_port: int = Field(default=8080, description="Web interface port", ge=1, le=65535)
-    dns_port: int = Field(default=53, description="DNS port", ge=1, le=65535)
-    dhcp_enabled: bool = Field(default=False, description="Enable DHCP server")
-    server_ip: Optional[str] = Field(default=None, description="Server IP address")
-    blocklists: List[str] = Field(default_factory=list, description="Additional blocklists")
-    whitelist: List[str] = Field(default_factory=list, description="Whitelisted domains")
-
-
-class HeadscaleConfig(BaseServiceConfig):
-    """Headscale VPN coordination server configuration"""
-
-    listen_addr: str = Field(default="0.0.0.0:8080", description="Listen address and port")
-    base_domain: Optional[str] = Field(default=None, description="Base domain for Magic DNS")
-    derp_enabled: bool = Field(default=True, description="Enable built-in DERP server")
-    log_level: str = Field(
-        default="info",
-        description="Log level",
-        pattern=r"^(trace|debug|info|warn|error)$",
-    )
-    ephemeral_node_timeout: str = Field(default="30m", description="Ephemeral node timeout")
-
-
-class CloudflaredConfig(BaseServiceConfig):
-    """Cloudflared tunnel configuration"""
-
-    tunnel_name: str = Field(..., description="Tunnel name")
-    tunnel_id: Optional[str] = Field(default=None, description="Tunnel ID (auto-generated)")
-    ingress_rules: List[Dict[str, str]] = Field(
-        default_factory=list, description="Ingress mapping rules"
-    )
-    log_level: str = Field(default="info", description="Log level")
-
-
-class VaultwardenConfig(BaseServiceConfig):
-    """Vaultwarden (Bitwarden) password manager configuration"""
-
-    domain: Optional[str] = Field(default=None, description="Public domain for Vaultwarden")
-    web_port: int = Field(default=8080, description="Web interface port", ge=1, le=65535)
-    admin_token_enabled: bool = Field(default=True, description="Enable admin panel")
-    signup_allowed: bool = Field(default=False, description="Allow new user signups")
-    smtp_host: Optional[str] = Field(default=None, description="SMTP server hostname")
-    smtp_port: Optional[int] = Field(default=587, description="SMTP server port", ge=1, le=65535)
-    smtp_username: Optional[str] = Field(default=None, description="SMTP username")
-    smtp_from: Optional[str] = Field(default=None, description="SMTP from address")
-
-
-class VaultConfig(BaseServiceConfig):
-    """HashiCorp Vault configuration"""
-
-    storage_backend: str = Field(default="file", description="Storage backend (file/consul/etc)")
-    listener_port: int = Field(default=8200, description="Vault listener port", ge=1, le=65535)
-    ui_enabled: bool = Field(default=True, description="Enable Vault UI")
-    auto_unseal: bool = Field(default=False, description="Enable auto-unseal")
-    auto_unseal_provider: Optional[str] = Field(default=None, description="Auto-unseal provider")
-    log_level: str = Field(default="info", description="Log level")
-    dev_mode: bool = Field(default=False, description="Enable development mode")
-
-
-class NextcloudConfig(BaseServiceConfig):
-    """Nextcloud configuration"""
-
-    admin_user: str = Field(default="admin", description="Admin username")
-    http_port: int = Field(default=8081, description="HTTP port", ge=1, le=65535)
-    domain: Optional[str] = Field(default=None, description="Public domain for Nextcloud")
-    trusted_domains: List[str] = Field(
-        default_factory=list, description="Additional trusted domains"
-    )
-    upload_max_filesize: str = Field(default="2G", description="Maximum upload file size")
-    memory_limit: str = Field(default="512M", description="PHP memory limit")
-    redis_enabled: bool = Field(default=True, description="Enable Redis for caching")
-    cron_enabled: bool = Field(default=True, description="Enable background cron jobs")
-    external_storage: List[Dict[str, str]] = Field(
-        default_factory=list, description="External storage providers"
-    )
-
-
-class GitlabConfig(BaseServiceConfig):
-    """GitLab CE configuration"""
-
-    external_url: Optional[str] = Field(default=None, description="External URL for GitLab")
-    ssh_port: int = Field(default=22, description="SSH port for Git operations", ge=1, le=65535)
-    http_port: int = Field(default=80, description="HTTP port", ge=1, le=65535)
-    https_port: int = Field(default=443, description="HTTPS port", ge=1, le=65535)
-    registry_enabled: bool = Field(default=True, description="Enable container registry")
-    pages_enabled: bool = Field(default=True, description="Enable GitLab Pages")
-    backup_schedule: str = Field(default="0 2 * * *", description="Backup cron schedule")
-    ldap_enabled: bool = Field(default=False, description="Enable LDAP integration")
-    ldap_host: Optional[str] = Field(default=None, description="LDAP server hostname")
-    ldap_base_dn: Optional[str] = Field(default=None, description="LDAP base DN")
-    runner_registration_token: Optional[str] = Field(
-        default=None, description="Runner registration token"
-    )
-
-
-class JenkinsConfig(BaseServiceConfig):
-    """Jenkins CI/CD configuration"""
-
-    http_port: int = Field(default=8080, description="Jenkins HTTP port", ge=1, le=65535)
-    agent_port: int = Field(default=50000, description="Jenkins agent port", ge=1, le=65535)
-    java_opts: str = Field(default="-Xms512m -Xmx1024m", description="Java runtime options")
-    plugins: List[str] = Field(default_factory=list, description="Plugins to install")
-    security_realm: str = Field(default="local", description="Security realm (local/ldap/etc)")
-    executor_count: int = Field(default=2, description="Number of executors", ge=1, le=10)
-
-
-class N8nConfig(BaseServiceConfig):
-    """n8n workflow automation configuration"""
-
-    port: int = Field(default=5678, description="n8n web port", ge=1, le=65535)
-    webhook_url: Optional[str] = Field(default=None, description="Webhook base URL")
-    timezone: str = Field(default="UTC", description="Timezone for workflows")
-    encryption_key: Optional[str] = Field(
-        default=None, description="Encryption key for credentials"
-    )
-    auth_enabled: bool = Field(default=True, description="Enable user authentication")
-    basic_auth_user: str = Field(default="admin", description="Basic auth username")
-    executions_mode: str = Field(default="main", description="Executions mode (main/queue)")
-
-
-class FumadocsConfig(BaseServiceConfig):
-    """Fumadocs documentation platform configuration"""
-
-    port: int = Field(default=3000, description="Fumadocs port", ge=1, le=65535)
-    content_path: str = Field(default="./docs", description="Path to documentation content")
-    auth_enabled: bool = Field(default=False, description="Enable authentication")
-    auth_provider: str = Field(default="local", description="Authentication provider")
-    theme: str = Field(default="default", description="Documentation theme")
-    search_enabled: bool = Field(default=True, description="Enable search functionality")
 
 
 class CustomEnvironmentConfig(BaseModel):
@@ -380,34 +206,14 @@ class LabConfig(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def validate_service_configs(cls, values):
-        """Validate service configurations and ensure proper types"""
+        """Coerce raw service dicts into BaseServiceConfig, keeping schema fields."""
         if isinstance(values, dict):
             services = values.get("services", {})
 
-            # Map service IDs to their specific config classes
-            service_config_types = {
-                "traefik": TraefikConfig,
-                "postgresql": PostgresConfig,
-                "redis": RedisConfig,
-                "monitoring": MonitoringConfig,
-                "pihole": PiholeConfig,
-                "headscale": HeadscaleConfig,
-                "cloudflared": CloudflaredConfig,
-                "vaultwarden": VaultwardenConfig,
-                "vault": VaultConfig,
-                "nextcloud": NextcloudConfig,
-                "gitlab": GitlabConfig,
-                "jenkins": JenkinsConfig,
-                "n8n": N8nConfig,
-                "fumadocs": FumadocsConfig,
-            }
-
-            # Convert dict configs to proper model instances
             for service_id, config in services.items():
                 if isinstance(config, dict):
-                    config_class = service_config_types.get(service_id, BaseServiceConfig)
                     try:
-                        services[service_id] = config_class(**config)
+                        services[service_id] = BaseServiceConfig(**config)
                     except Exception as e:
                         raise ValueError(f"Invalid configuration for service '{service_id}': {e}")
 

@@ -224,7 +224,7 @@ compose:
       from_field: smtp_from
       condition: 'smtp_host != ""'
     - key: DISABLE_2FA
-      template: "${if:enable_2fa}false${else}true${endif}"
+      template: "<% if enable_2fa %>false<% else %>true<% endif %>"
     - key: ICON_SERVICE
       from_field: icon_service
     - key: LOG_LEVEL

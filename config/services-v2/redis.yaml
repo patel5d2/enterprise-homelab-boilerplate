@@ -140,32 +140,25 @@ compose:
   command: |
     sh -c 'redis-server
     --port 6379
-    --maxmemory ${from_field:max_memory}
-    --maxmemory-policy ${from_field:eviction_policy}
-    --loglevel ${from_field:log_level}
-    ${if:password}--requirepass ${from_field:password}${endif}
-    ${if:persistence_mode:rdb|both}--save ${rdb_config}${endif}
-    ${if:persistence_mode:aof|both}--appendonly yes --appendfsync ${from_field:aof_fsync}${endif}
-    ${if:persistence_mode:none}--save ""${endif}'
-  
+    --maxmemory ${max_memory}
+    --maxmemory-policy ${eviction_policy}
+    --loglevel ${log_level}
+    <% if password %>--requirepass ${password}<% endif %>
+    <% if persistence_mode in ["rdb", "both"] %>--save << {"conservative": "3600 1 300 100 60 10000", "standard": "900 1 300 10 60 10000", "aggressive": "300 10 60 100"}[rdb_save_frequency] >><% endif %>
+    <% if persistence_mode in ["aof", "both"] %>--appendonly yes --appendfsync ${aof_fsync}<% endif %>
+    <% if persistence_mode == "none" %>--save ""<% endif %>'
+
   healthcheck:
-    test: 
+    test:
       - CMD
       - redis-cli
-      - ${if:password}--auth${endif}
-      - ${if:password}${from_field:password}${endif}
+      - <% if password %>--auth<% endif %>
+      - <% if password %>${password}<% endif %>
       - ping
     interval: 30s
     timeout: 5s
     retries: 5
     start_period: 10s
-
-  # Template variables for command generation
-  template_vars:
-    rdb_config:
-      conservative: "3600 1 300 100 60 10000"
-      standard: "900 1 300 10 60 10000"
-      aggressive: "300 10 60 100"
 
 defaults:
   dev:

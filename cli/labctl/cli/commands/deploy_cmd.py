@@ -11,6 +11,7 @@ import yaml
 from rich.console import Console
 from rich.progress import Progress
 
+from ...core.compose import COMPOSE_DIR
 from ...core.config import Config, LabConfig
 from ...core.exceptions import DeploymentError, HomeLabError
 
@@ -47,7 +48,7 @@ def run(
     if compose_dir:
         compose_path = Path(compose_dir)
     else:
-        compose_path = config_path.parent / "compose"
+        compose_path = COMPOSE_DIR
 
     compose_file = compose_path / "docker-compose.yml"
     if not compose_file.exists():

@@ -3,7 +3,6 @@
 from pathlib import Path
 
 import yaml
-
 from labctl.core.compose import ComposeGenerator
 from labctl.core.services import load_service_schemas
 

@@ -15,6 +15,22 @@ from .services.schema import ServiceSchema, load_service_schemas
 
 console = Console()
 
+# Where `labctl build` writes and `deploy`/`stop`/`logs` read. Project-relative
+# on purpose: it is what `labctl init` creates, what .gitignore excludes, and
+# what the Makefile's docker-* targets pass to `docker compose -f`. build and
+# deploy used to derive it from the config file's parent (config/compose/),
+# which meant `labctl stop` looked in a directory `labctl deploy` never used.
+COMPOSE_DIR = Path("compose")
+
+# Placeholder values for well-known .env variables. Anything not listed gets
+# "your-<name>", which `labctl doctor` treats as unconfigured.
+ENV_TEMPLATE_HINTS = {
+    "TZ": "UTC",
+    "TIMEZONE": "UTC",
+    "DOMAIN": "homelab.example.com",
+    "TRAEFIK_DASHBOARD_USERS": "admin:$$2y$$10$$replace-with-htpasswd-nb-output",
+}
+
 
 class ComposeGenerator:
     """Schema-driven Docker Compose generator"""
@@ -34,70 +50,11 @@ class ComposeGenerator:
         # Load schemas if not provided
         if not self.schemas and hasattr(config, "services"):
             try:
-                # Try to load schemas from default location
-                # Prefer v2 services directory if it exists
                 schemas_path = Path("config/services-v2")
-                if not schemas_path.exists():
-                    schemas_path = Path("config/services")
-
                 if schemas_path.exists():
                     self.schemas = load_service_schemas(str(schemas_path))
             except Exception as e:
                 console.print(f"[yellow]Warning: Could not load service schemas: {e}[/yellow]")
-
-    def _secure_traefik_labels(
-        self, name: str, subdomain: str, port: Optional[int] = None
-    ) -> List[str]:
-        """Generate consistent Traefik labels with HTTPS, TLS, and security headers"""
-        labels = [
-            "traefik.enable=true",
-            "traefik.docker.network=traefik",
-            f"traefik.http.routers.{name}.rule=Host(`{subdomain}.{self.config.core.domain}`)",
-            f"traefik.http.routers.{name}.entrypoints=websecure",
-            f"traefik.http.routers.{name}.tls.certresolver=letsencrypt",
-            f"traefik.http.routers.{name}.middlewares=secure-headers@docker",
-        ]
-        if port is not None:
-            labels.append(f"traefik.http.services.{name}.loadbalancer.server.port={port}")
-        return labels
-
-    def _merge_environment_variables(self, service_name: str, default_env: List[str]) -> List[str]:
-        """Merge default environment variables with custom ones for a service"""
-        # Convert default env list to dict for easier merging
-        env_dict = {}
-        for env_var in default_env:
-            if "=" in env_var:
-                key, value = env_var.split("=", 1)
-                env_dict[key] = value
-            else:
-                # Handle environment variables without values (like for docker secrets)
-                env_dict[env_var] = ""
-
-        # Add custom environment variables (they override defaults)
-        custom_vars = {}
-        if hasattr(self.config, "custom_env") and self.config.custom_env.has_custom_vars(
-            service_name
-        ):
-            # Config object case
-            custom_vars = self.config.custom_env.get_service_vars(service_name)
-        elif isinstance(self.config, dict) and "custom_env" in self.config:
-            # Dict-based config case (from init command)
-            custom_env_data = self.config.get("custom_env", {})
-            variables = custom_env_data.get("variables", {})
-            custom_vars = variables.get(service_name, {})
-
-        if custom_vars:
-            env_dict.update(custom_vars)
-
-        # Convert back to list format
-        result = []
-        for key, value in env_dict.items():
-            if value:  # Only add =value if there is a value
-                result.append(f"{key}={value}")
-            else:
-                result.append(key)
-
-        return result
 
     def _get_enabled_services(self) -> Dict[str, Any]:
         """Get enabled services from config in a consistent format"""
@@ -170,7 +127,7 @@ class ComposeGenerator:
         try:
             # Add ports
             if schema.compose.ports:
-                ports = self._build_ports_from_schema(service_config, schema)
+                ports = self._build_ports_from_schema(service_id, service_config, schema)
                 if ports:
                     compose_service["ports"] = ports
         except Exception as e:
@@ -217,7 +174,9 @@ class ComposeGenerator:
                 healthcheck_enabled = getattr(service_config, "healthcheck_enabled", True)
 
             if schema.compose.healthcheck and healthcheck_enabled:
-                healthcheck = self._build_healthcheck_from_schema(schema)
+                healthcheck = self._build_healthcheck_from_schema(
+                    service_id, service_config, schema
+                )
                 if healthcheck:
                     compose_service["healthcheck"] = healthcheck
         except Exception as e:
@@ -314,7 +273,16 @@ class ComposeGenerator:
             env_key = env_source.key
             env_value = None
 
-            if env_source.from_field:
+            # value_map must be checked before from_field: it *requires* from_field,
+            # so the from_field branch would otherwise shadow it and emit the raw
+            # field value (e.g. ACME_CASERVER=production instead of the ACME URL).
+            if env_source.value_map and env_source.from_field:
+                # Use value mapping based on field value
+                field_value = self._field_value(service_id, service_config, env_source.from_field)
+                if field_value is not None and str(field_value) in env_source.value_map:
+                    env_value = env_source.value_map[str(field_value)]
+
+            elif env_source.from_field:
                 # Get value from service configuration
                 if hasattr(service_config, env_source.from_field):
                     env_value = getattr(service_config, env_source.from_field)
@@ -338,8 +306,11 @@ class ComposeGenerator:
                 env_value = f"${service_name.upper()}_{field.upper()}"
 
             elif env_source.value:
-                # Use static literal value
-                env_value = env_source.value
+                # Literal value — still substituted, so ${global:domain} and friends
+                # resolve here rather than reaching the compose file verbatim.
+                env_value = self._substitute_template(
+                    str(env_source.value), service_id, service_config
+                )
 
             elif env_source.template:
                 # Use template with variable substitution
@@ -347,16 +318,10 @@ class ComposeGenerator:
                     env_source.template, service_id, service_config
                 )
 
-            elif env_source.value_map and env_source.from_field:
-                # Use value mapping based on field value
-                field_value = None
-                if hasattr(service_config, env_source.from_field):
-                    field_value = getattr(service_config, env_source.from_field)
-                elif isinstance(service_config, dict):
-                    field_value = service_config.get(env_source.from_field)
-
-                if field_value and str(field_value) in env_source.value_map:
-                    env_value = env_source.value_map[str(field_value)]
+            # Config may omit optional fields; fall back to the schema's declared default
+            # so no ${field} placeholder or empty value reaches the compose file.
+            if env_value is None and env_source.from_field:
+                env_value = self._schema_defaults(service_id).get(env_source.from_field)
 
             # Apply condition if present
             if env_source.condition and not self._evaluate_condition(
@@ -374,27 +339,14 @@ class ComposeGenerator:
 
         return environment
 
-    def _build_ports_from_schema(self, service_config: Any, schema: ServiceSchema) -> List[str]:
+    def _build_ports_from_schema(
+        self, service_id: str, service_config: Any, schema: ServiceSchema
+    ) -> List[str]:
         """Build port mappings from schema"""
-        ports = []
-
-        for port_spec in schema.compose.ports:
-            # Handle template substitution
-            if "${" in port_spec:
-                # Extract field name from ${field_name}
-                field_matches = re.findall(r"\$\{(\w+)\}", port_spec)
-                for field_name in field_matches:
-                    if hasattr(service_config, field_name):
-                        value = getattr(service_config, field_name)
-                        port_spec = port_spec.replace(f"${{{field_name}}}", str(value))
-                    elif isinstance(service_config, dict):
-                        value = service_config.get(field_name)
-                        if value is not None:
-                            port_spec = port_spec.replace(f"${{{field_name}}}", str(value))
-
-            ports.append(port_spec)
-
-        return ports
+        return [
+            self._substitute_template(port_spec, service_id, service_config)
+            for port_spec in schema.compose.ports
+        ]
 
     def _build_volumes_from_schema(
         self, service_id: str, service_config: Any, schema: ServiceSchema
@@ -439,13 +391,23 @@ class ComposeGenerator:
 
         return depends_on
 
-    def _build_healthcheck_from_schema(self, schema: ServiceSchema) -> Dict[str, Any]:
+    def _build_healthcheck_from_schema(
+        self, service_id: str, service_config: Any, schema: ServiceSchema
+    ) -> Dict[str, Any]:
         """Build healthcheck configuration"""
         if not schema.compose.healthcheck:
             return {}
 
+        test = schema.compose.healthcheck.test
+        if isinstance(test, list):
+            # Substitute, then drop args that rendered empty (conditional flags)
+            test = [self._substitute_template(str(t), service_id, service_config) for t in test]
+            test = [t for t in test if t.strip()]
+        elif isinstance(test, str):
+            test = self._substitute_template(test, service_id, service_config)
+
         healthcheck = {
-            "test": schema.compose.healthcheck.test,
+            "test": test,
             "interval": schema.compose.healthcheck.interval or "30s",
             "timeout": schema.compose.healthcheck.timeout or "5s",
             "retries": schema.compose.healthcheck.retries or 3,
@@ -453,6 +415,51 @@ class ComposeGenerator:
         }
 
         return healthcheck
+
+    def _schema_defaults(self, service_id: str) -> Dict[str, Any]:
+        """Declared defaults for a service's schema fields.
+
+        The user's config only stores fields they were asked about, so anything
+        left at its default is absent from ``service_config``. Templates and
+        ``from_field`` lookups need these or they render ``${field}`` literally.
+        """
+        schema = self.schemas.get(service_id)
+        if not schema:
+            return {}
+        return {f.key: f.default for f in schema.fields if f.default is not None}
+
+    def _field_value(self, service_id: str, service_config: Any, field: str) -> Any:
+        """Resolve a field from the service config, falling back to schema default then core."""
+        value = self._config_values(service_config).get(field)
+        if value is not None:
+            return value
+        defaults = self._schema_defaults(service_id)
+        return defaults[field] if field in defaults else self._core_values().get(field)
+
+    def _core_values(self) -> Dict[str, Any]:
+        """Global settings a schema field may reference by its bare name.
+
+        Several schemas declare ``domain``/``email`` as required fields, but the
+        wizard stores them once under ``core:`` instead of repeating them per
+        service. Without this fallback they render as a literal ``${domain}``,
+        which turns a Traefik router rule into ``Host(`traefik.${domain}`)``.
+        """
+        return {"domain": self._get_domain(), "email": self._get_email()}
+
+    def _config_values(self, service_config: Any) -> Dict[str, Any]:
+        """Service config as a plain dict, including pydantic extra fields.
+
+        ``BaseServiceConfig`` sets ``extra="allow"`` because that is where every
+        schema-declared field lands. pydantic v2 keeps extras in
+        ``__pydantic_extra__`` rather than ``__dict__``, so reading ``__dict__``
+        silently dropped every answer the wizard collected and left each service
+        running on its schema default.
+        """
+        if isinstance(service_config, dict):
+            return dict(service_config)
+        if hasattr(service_config, "model_dump"):
+            return service_config.model_dump()
+        return dict(getattr(service_config, "__dict__", {}))
 
     def _substitute_template(self, template: str, service_id: str, service_config: Any) -> str:
         """Substitute template variables with actual values"""
@@ -483,10 +490,12 @@ class ComposeGenerator:
             "env": env_vars,
         }
 
-        if isinstance(service_config, dict):
-            context.update(service_config)
-        elif hasattr(service_config, "__dict__"):
-            context.update(service_config.__dict__)
+        # Lowest to highest precedence: core globals, schema defaults, user config.
+        context.update(self._core_values())
+        context.update(self._schema_defaults(service_id))
+        context.update(
+            {k: v for k, v in self._config_values(service_config).items() if v is not None}
+        )
 
         try:
             jinja_template = jinja_env.from_string(template)
@@ -497,15 +506,20 @@ class ComposeGenerator:
             )
             result = template
 
-        # Apply legacy replacements for backward compatibility
-        # Replace ${field} with service config values
-        if isinstance(service_config, dict):
-            for key, value in service_config.items():
-                result = result.replace(f"${{{key}}}", str(value))
-        elif hasattr(service_config, "__dict__"):
-            # Handle pydantic models
-            for key, value in service_config.__dict__.items():
-                result = result.replace(f"${{{key}}}", str(value))
+        # ${from_field:x} is just a verbose spelling of ${x} — normalise it here so
+        # there is exactly one substitution path for schema fields.
+        result = re.sub(r"\$\{from_field:(\w+)\}", r"${\1}", result)
+
+        # Replace ${field} from the same sources, highest precedence first —
+        # str.replace consumes the placeholder, so whoever runs first wins.
+        for source in (
+            self._config_values(service_config),
+            self._schema_defaults(service_id),
+            self._core_values(),
+        ):
+            for key, value in source.items():
+                if value is not None:
+                    result = result.replace(f"${{{key}}}", str(value))
 
         # Replace common template variables
         result = result.replace("${service}", service_id)
@@ -563,20 +577,17 @@ class ComposeGenerator:
                 target_str = f"${{generate:htpasswd:{user_field}:{pass_field}}}"
                 result = result.replace(target_str, replacement)
 
-        # Handle from_field:field_name
-        if "${from_field:" in result:
-            pattern = r"\$\{from_field:(\w+)\}"
-            matches = re.findall(pattern, result)
-            for field_name in matches:
-                value = None
-                if isinstance(service_config, dict):
-                    value = service_config.get(field_name)
-                elif hasattr(service_config, field_name):
-                    value = getattr(service_config, field_name)
-
-                if value is not None:
-                    target_str = f"${{from_field:{field_name}}}"
-                    result = result.replace(target_str, str(value))
+        # Anything still unresolved is a schema field with no default (typically a
+        # secret). Emit a compose variable reference so the value comes from .env at
+        # deploy time instead of being inlined here or leaking as a literal ${field}.
+        schema = self.schemas.get(service_id)
+        if schema and "${" in result:
+            for field in schema.fields:
+                placeholder = f"${{{field.key}}}"
+                if placeholder in result:
+                    result = result.replace(
+                        placeholder, f"${{{service_id.upper()}_{field.key.upper()}}}"
+                    )
 
         return result
 
@@ -709,33 +720,27 @@ class ComposeGenerator:
             yaml.dump(compose_config, f, default_flow_style=False, indent=2, sort_keys=False)
 
     def save_env_template(self, file_path: Path) -> None:
-        """Save environment template file"""
-        env_template = [
+        """Write a .env template covering every variable the compose file references.
+
+        Derived from the generated compose rather than hand-maintained: a service
+        referencing ``${GRAFANA_ADMIN_PASSWORD}`` with no matching .env entry
+        silently starts with an empty password, and that drift is invisible.
+        """
+        compose_config = self.generate_compose()
+        referenced = sorted(set(re.findall(r"\$\{([A-Z][A-Z0-9_]*)\}", yaml.dump(compose_config))))
+
+        lines = [
             "# Home Lab Environment Variables Template",
-            "# Copy this file to .env and update the values",
+            "# Generated by labctl from the compose file — every variable below is",
+            "# referenced by at least one service. Copy to .env and fill in the values.",
             "# DO NOT COMMIT .env TO VERSION CONTROL",
             "",
-            "# Timezone",
-            "TZ=UTC",
-            "",
-            "# Traefik Dashboard Authentication (generate with: htpasswd -nb admin password)",
-            "TRAEFIK_DASHBOARD_USERS=admin:$$2y$$10$$example_hash_here",
-            "",
-            "# Vaultwarden Admin Token (generate with: openssl rand -hex 32)",
-            "VAULTWARDEN_ADMIN_TOKEN=your_secure_token_here",
-            "",
-            "# Cloudflare Tunnel Token (if using Cloudflared)",
-            "CLOUDFLARE_TUNNEL_TOKEN=your_tunnel_token_here",
-            "",
-            "# Backup Configuration (if using backups)",
-            "BACKUP_S3_BUCKET=your-backup-bucket",
-            "BACKUP_S3_KEY=your-s3-access-key",
-            "BACKUP_S3_SECRET=your-s3-secret-key",
-            "",
         ]
+        for name in referenced:
+            lines.append(f"{name}={ENV_TEMPLATE_HINTS.get(name, f'your-{name.lower()}')}")
 
-        with open(file_path, "w") as f:
-            f.write("\n".join(env_template))
+        file_path.parent.mkdir(parents=True, exist_ok=True)
+        file_path.write_text("\n".join(lines) + "\n")
 
     def generate_env_vars(self) -> Dict[str, str]:
         """Generate environment variables for .env file"""

@@ -29,7 +29,7 @@ print_error() {
 }
 
 if [ ! -f "$PROJECT_ROOT/labctl" ]; then
-    print_error "labctl not found. Please run ./install.sh first"
+    print_error "labctl not found. Please run ./bootstrap.sh first"
     exit 1
 fi
 

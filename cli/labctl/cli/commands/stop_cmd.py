@@ -9,6 +9,7 @@ from typing import List, Optional
 from rich.console import Console
 from rich.progress import Progress
 
+from ...core.compose import COMPOSE_DIR
 from ...core.exceptions import HomeLabError
 
 console = Console()
@@ -31,7 +32,7 @@ def run(
         if compose_dir:
             compose_file = Path(compose_dir) / "docker-compose.yml"
         else:
-            compose_file = Path("compose/docker-compose.yml")
+            compose_file = COMPOSE_DIR / "docker-compose.yml"
 
     if not compose_file.exists():
         console.print("[yellow]Docker Compose file not found[/yellow]")

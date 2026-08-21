@@ -23,7 +23,7 @@ WORKDIR /workspace
 COPY . .
 
 # Make scripts executable
-RUN chmod +x bootstrap.sh install.sh labctl
+RUN chmod +x bootstrap.sh labctl
 
 # Run bootstrap in non-interactive + dry-run mode to validate the logic paths
 # (Docker has no Docker daemon, so we skip the actual pip install separately below)

@@ -86,6 +86,23 @@ labctl stop       — Stop all services
 - **[Customizing](docs/customizing.md)** — Adding services, overriding defaults
 - **[Service Docs](docs/services/)** — Per-service configuration reference
 
+## 🌍 DNS with Terraform (optional)
+
+`labctl build` also writes `terraform/dns.tf.json` — one Cloudflare `A` record per
+hostname Traefik actually routes, read straight out of the generated compose file.
+DNS therefore cannot drift from your router rules: enable a service, rebuild, apply.
+
+```bash
+export TF_VAR_cloudflare_api_token=...   # Zone:DNS:Edit
+export TF_VAR_cloudflare_zone_id=...
+export TF_VAR_homelab_ip=203.0.113.10
+make tf-plan     # preview
+make tf-apply    # publish
+```
+
+`dns.tf.json` is generated, never edited, and gitignored. Skip this section
+entirely if you manage DNS by hand.
+
 ## 🔒 Security Notes
 
 - Secrets are generated automatically and stored only in `.env` (never in `config.yaml`)
@@ -96,5 +113,5 @@ labctl stop       — Stop all services
 ## 🤝 Contributing
 
 1. Fork → branch → PR
-2. `make test` must pass
+2. `make lint` and `make test` must pass (`make hooks` runs lint on every commit)
 3. New services: add a schema to `config/services-v2/` following [SCHEMA.md](config/services-v2/SCHEMA.md)

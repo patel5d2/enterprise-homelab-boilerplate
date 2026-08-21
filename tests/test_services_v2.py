@@ -4,7 +4,8 @@ Test suite for services v2 schemas
 """
 
 from pathlib import Path
-from labctl.core.services import load_service_schemas, DependencyGraph
+
+from labctl.core.services import DependencyGraph, load_service_schemas
 from labctl.core.services.schema import ServiceSchema
 
 # Path to services-v2 directory
@@ -32,9 +33,10 @@ class TestServicesV2:
 
             # Every service should have an enabled field
             enabled_fields = [f for f in schema.fields if f.key == "enabled"]
-            assert (
-                len(enabled_fields) == 1
-            ), f"Service {service_id} should have exactly one 'enabled' field, found {len(enabled_fields)}"
+            assert len(enabled_fields) == 1, (
+                f"Service {service_id} should have exactly one 'enabled' field, "
+                f"found {len(enabled_fields)}"
+            )
 
             enabled_field = enabled_fields[0]
             assert (
@@ -94,9 +96,10 @@ class TestServicesV2:
         for service_id, expected_category in expected_categories.items():
             if service_id in schemas:
                 actual_category = schemas[service_id].category
-                assert (
-                    actual_category == expected_category
-                ), f"Service {service_id} should be in category '{expected_category}', got '{actual_category}'"
+                assert actual_category == expected_category, (
+                    f"Service {service_id} should be in category "
+                    f"'{expected_category}', got '{actual_category}'"
+                )
 
     def test_service_ids_valid_format(self):
         """Test that all service IDs use valid format (lowercase, underscores)"""

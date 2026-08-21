@@ -1,5 +1,6 @@
 [flake8]
-# Keep in sync with black (pyproject.toml) and CI (.github/workflows/ci.yml)
+# Single source of truth for flake8. CI, `make lint`, and the pre-commit hook all
+# invoke bare `flake8 cli/ tests/` and pick these up from here — no duplicated flags.
 max-line-length = 100
 extend-ignore = E203, W503
 exclude = .git,__pycache__,build,dist,.venv,venv
