@@ -1,6 +1,6 @@
 id: gitlab
 name: GitLab
-category: DevOps
+category: Dev & CI/CD
 description: Enterprise DevOps platform for source code management, CI/CD, and code review
 maturity: stable
 required_capabilities: []
