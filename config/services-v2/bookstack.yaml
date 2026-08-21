@@ -1,6 +1,6 @@
 id: bookstack
 name: BookStack
-category: Productivity
+category: Storage & Collaboration
 description: Self-hosted documentation and wiki platform with rich editing features
 maturity: stable
 required_capabilities: []

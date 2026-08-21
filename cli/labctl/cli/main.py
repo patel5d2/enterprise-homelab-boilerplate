@@ -17,6 +17,7 @@ from .commands import (
     build_cmd,
     config_cmd,
     deploy_cmd,
+    docs_cmd,
     doctor_cmd,
     init_cmd,
     lint_cmd,
@@ -263,6 +264,38 @@ def add_command(
         )
     except HomeLabError as e:
         console.print(f"[red]Add failed:[/red] {e.message}")
+        raise typer.Exit(1)
+
+
+@app.command("docs")
+def docs_command(
+    schemas_dir: str = typer.Option(
+        "config/services-v2",
+        "--schemas-dir",
+        "-d",
+        help="Directory containing service schemas",
+    ),
+    docs_dir: Optional[str] = typer.Option(
+        None,
+        "--docs-dir",
+        help="Output directory (default: docs/services)",
+    ),
+    readme: str = typer.Option(
+        "README.md",
+        "--readme",
+        help="README whose service table is refreshed between the labctl markers",
+    ),
+) -> None:
+    """
+    📚 Regenerate service documentation from the schemas
+
+    Writes one page per schema plus the index, and refreshes the README service
+    table. CI runs this and fails on any diff, so docs cannot drift.
+    """
+    try:
+        docs_cmd.run(schemas_dir=schemas_dir, docs_dir=docs_dir, readme=readme)
+    except HomeLabError as e:
+        console.print(f"[red]Docs failed:[/red] {e.message}")
         raise typer.Exit(1)
 
 

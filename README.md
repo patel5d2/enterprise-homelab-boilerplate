@@ -53,17 +53,24 @@ graph TB
     Compose --> Vault
 ```
 
+<!-- labctl:services start -->
 ## 📦 Available Services (17)
 
 | Category | Services |
 |---|---|
-| **Core Infrastructure** | Traefik, PostgreSQL, Redis, MongoDB |
-| **Monitoring** | Prometheus, Grafana, Monitoring Stack, Uptime Kuma |
-| **Security & Secrets** | Vaultwarden |
-| **Storage & Collaboration** | Nextcloud, BookStack |
-| **Networking & DNS** | Pi-hole, Nginx Proxy Manager |
-| **Dev & CI/CD** | GitLab, Jenkins, n8n |
-| **Dashboards** | Glance |
+| **Automation** | [n8n](docs/services/n8n.md) |
+| **Core Infrastructure** | [MongoDB](docs/services/mongodb.md), [PostgreSQL](docs/services/postgresql.md), [Redis](docs/services/redis.md), [Traefik](docs/services/traefik.md) |
+| **Dashboard** | [Glance Dashboard](docs/services/glance.md) |
+| **DevOps** | [GitLab](docs/services/gitlab.md), [Jenkins](docs/services/jenkins.md) |
+| **Monitoring** | [Uptime Kuma](docs/services/uptime_kuma.md) |
+| **Monitoring & Observability** | [Monitoring Stack](docs/services/monitoring.md) |
+| **Networking** | [Nginx Proxy Manager](docs/services/nginx_proxy_manager.md) |
+| **Networking & DNS** | [Pi-hole](docs/services/pihole.md) |
+| **Observability** | [Grafana](docs/services/grafana.md), [Prometheus](docs/services/prometheus.md) |
+| **Productivity** | [BookStack](docs/services/bookstack.md) |
+| **Security & Secrets** | [Vaultwarden](docs/services/vaultwarden.md) |
+| **Storage & Collaboration** | [Nextcloud](docs/services/nextcloud.md) |
+<!-- labctl:services end -->
 
 ## 🎮 CLI Reference
 
