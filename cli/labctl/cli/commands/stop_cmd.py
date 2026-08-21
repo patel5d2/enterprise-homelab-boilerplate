@@ -9,7 +9,7 @@ from typing import List, Optional
 from rich.console import Console
 from rich.progress import Progress
 
-from ...core.compose import COMPOSE_DIR
+from ...core.compose import COMPOSE_DIR, compose_cmd
 from ...core.exceptions import HomeLabError
 
 console = Console()
@@ -71,7 +71,7 @@ def run(
 def _stop_services(compose_file: Path, services: Optional[List[str]]) -> None:
     """Stop Docker Compose services"""
 
-    cmd = ["docker", "compose", "-f", str(compose_file), "down"]
+    cmd = compose_cmd(compose_file, "down")
 
     # Add specific services if provided
     if services:
@@ -100,7 +100,7 @@ def _stop_services(compose_file: Path, services: Optional[List[str]]) -> None:
 def _remove_volumes(compose_file: Path) -> None:
     """Remove volumes associated with the compose file"""
 
-    cmd = ["docker", "compose", "-f", str(compose_file), "down", "-v"]
+    cmd = compose_cmd(compose_file, "down", "-v")
 
     try:
         subprocess.run(

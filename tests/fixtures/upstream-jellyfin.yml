@@ -1,0 +1,20 @@
+# Upstream-style compose snippet, of the kind found in a project's README.
+# Deliberately includes the rough edges an import has to survive:
+#   - unquoted 8096:8096 (fine) alongside an unquoted 53:53-style port
+#   - environment as a K=V list, mixing a secret and a plain setting
+#   - a named volume and a bind mount
+services:
+  jellyfin:
+    image: jellyfin/jellyfin:10.9.11
+    container_name: jellyfin
+    restart: unless-stopped
+    ports:
+      - 8096:8096
+      - 8920:8920
+    environment:
+      - TZ=Etc/UTC
+      - JELLYFIN_PublishedServerUrl=http://example.com
+      - API_KEY=changeme
+    volumes:
+      - jellyfin_config:/config
+      - /srv/media:/media:ro

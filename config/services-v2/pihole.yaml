@@ -90,55 +90,6 @@ fields:
     show_if: 'enable_dhcp == true'
     validate_regex: '^(\d{1,3}\.){3}\d{1,3}$'
 
-  - key: default_blocklists
-    label: Default blocklists
-    type: multiselect
-    description: Select default blocklists to enable
-    default: [stevenblack, malware_domain_list]
-    choices:
-      - stevenblack           # StevenBlack's Unified hosts file
-      - malware_domain_list   # Malware Domain List
-      - disconnect            # Disconnect.me Tracking Protection
-      - easylist             # EasyList
-      - easyprivacy          # EasyPrivacy
-      - spam404              # Spam404
-
-  - key: custom_blocklists
-    label: Custom blocklist URLs
-    type: textarea
-    description: Additional blocklist URLs (one per line)
-    placeholder: "https://example.com/blocklist.txt\nhttps://another-list.com/ads.txt"
-
-  - key: whitelist_domains
-    label: Whitelisted domains
-    type: textarea
-    description: Always allowed domains (one per line)
-    placeholder: "example.com\nallowed-site.net"
-
-  - key: local_dns_records
-    label: Local DNS records
-    type: textarea
-    description: Local DNS entries in format 'IP domain' (one per line)
-    placeholder: "192.168.1.10 homeserver.local\n192.168.1.20 nas.local"
-
-  - key: log_queries
-    label: Log DNS queries
-    type: boolean
-    description: Enable logging of DNS queries (impacts performance)
-    default: true
-
-  - key: privacy_level
-    label: Privacy level
-    type: choice
-    description: Level of privacy for query logging
-    default: anonymous
-    show_if: 'log_queries == true'
-    choices:
-      - show_everything    # Show everything
-      - hide_domains      # Hide domains
-      - hide_domains_clients  # Hide domains and clients
-      - anonymous         # Anonymous mode
-
 compose:
   image: pihole/pihole:latest
   container_name: pihole
@@ -147,8 +98,8 @@ compose:
   ports:
     - "53:53/tcp"
     - "53:53/udp"
-    - "67:67/udp"  # DHCP (conditional)
-    - "8053:80/tcp"  # Web interface
+    - "67:67/udp"
+    - "8053:80/tcp"
   
   volumes:
     - pihole_config:/etc/pihole
@@ -225,14 +176,8 @@ compose:
 
 defaults:
   dev:
-    log_queries: false
-    privacy_level: anonymous
     enable_dhcp: false
-    default_blocklists: [stevenblack]
     enabled: false
   prod:
-    log_queries: true
-    privacy_level: hide_domains
     enable_dhcp: false
-    default_blocklists: [stevenblack, malware_domain_list, disconnect]
     enabled: false

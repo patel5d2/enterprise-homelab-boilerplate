@@ -111,6 +111,39 @@ class TestLabConfigPath:
         assert "a@b.test" in rendered
         assert "${email}" not in rendered
 
+    def test_sidecar_backup_service_generated(self):
+        """postgresql with enable_backups: true emits postgres_backup sidecar."""
+        compose = self._build({"postgresql": {"enabled": True, "enable_backups": True}})
+        assert "postgresql" in compose["services"]
+        assert "postgres_backup" in compose["services"]
+        backup_svc = compose["services"]["postgres_backup"]
+        assert backup_svc["container_name"] == "postgres-backup"
+        assert "postgres_backups" in compose["volumes"]
+
+    def test_depends_on_references_valid_compose_services(self):
+        """nextcloud + postgresql + redis depends_on keys must all be in compose services."""
+        compose = self._build(
+            {
+                "nextcloud": {"enabled": True},
+                "postgresql": {"enabled": True},
+                "redis": {"enabled": True},
+            }
+        )
+        all_service_keys = set(compose["services"].keys())
+        for service_name in ("nextcloud", "vaultwarden"):
+            if service_name in compose["services"]:
+                deps = compose["services"][service_name].get("depends_on", {})
+                for dep in deps:
+                    assert (
+                        dep in all_service_keys
+                    ), f"{service_name} depends on missing service key {dep}"
+
+    def test_pihole_dns_preserved(self):
+        """pihole custom dns list is emitted in compose output."""
+        compose = self._build({"pihole": {"enabled": True}})
+        assert "dns" in compose["services"]["pihole"]
+        assert "127.0.0.1" in compose["services"]["pihole"]["dns"]
+
 
 class TestEnvTemplate:
     def test_declares_every_compose_variable(self, tmp_path):

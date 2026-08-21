@@ -156,6 +156,9 @@ compose:
       from_field: shared_buffers
     - key: POSTGRES_WORK_MEM
       from_field: work_mem
+    - key: POSTGRES_MULTIPLE_DATABASES
+      from_field: additional_databases
+      condition: 'create_additional_databases == true'
   
   healthcheck:
     test: ["CMD-SHELL", "pg_isready -U ${superuser_name} -d ${database_name}"]
@@ -196,7 +199,7 @@ compose:
             weekly: "0 2 * * 0"
           from_field: backup_schedule
       depends_on:
-        postgres:
+        postgresql:
           condition: service_healthy
       command: |
         sh -c 'echo "$BACKUP_SCHEDULE /usr/local/bin/backup-postgres.sh" | crontab - && crond -f'
@@ -208,11 +211,15 @@ defaults:
     shared_buffers: 128MB
     work_mem: 2MB
     backup_retention_days: 7
+    compress_backups: true
+    create_additional_databases: true
     enabled: true
   prod:
     port: 5432
-    max_connections: 200
-    shared_buffers: 512MB
-    work_mem: 8MB
+    max_connections: 100
+    shared_buffers: 256MB
+    work_mem: 4MB
     backup_retention_days: 30
+    compress_backups: true
+    create_additional_databases: true
     enabled: true

@@ -42,6 +42,9 @@ jobs:
       - name: flake8
         run: flake8 cli/ tests/
 
+      - name: schema lint (dead fields + broken dependencies)
+        run: labctl lint-schemas
+
   # ── Security scanning ────────────────────────────────────────────────────────
   security:
     name: Security (bandit + pip-audit)

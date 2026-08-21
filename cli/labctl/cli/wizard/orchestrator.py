@@ -416,9 +416,15 @@ class WizardOrchestrator:
                 existing_svc = ex_services.get(sid, {})
 
                 if non_interactive:
-                    # Use profile defaults, don't prompt
+                    # Profile defaults, then whatever is already configured —
+                    # without the carry-over a re-run (or a --preset override)
+                    # silently reset every field back to the profile default.
+                    # `enabled` goes last on purpose: a profile's `enabled: false`
+                    # is only the wizard's default answer, and must not override a
+                    # service we have already resolved as selected.
                     defaults = session.get_profile_defaults(sid)
-                    plain_cfg = {"enabled": True, **defaults}
+                    carried = {k: v for k, v in existing_svc.items() if k != "enabled"}
+                    plain_cfg = {**defaults, **carried, "enabled": True}
                     env_vars: Dict[str, str] = {}
                     # Auto-generate secrets
                     for field in schema.fields:

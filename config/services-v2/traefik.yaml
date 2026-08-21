@@ -104,18 +104,6 @@ fields:
     generate: true
     length: 24
 
-  - key: enable_hsts
-    label: Enable HSTS
-    type: boolean
-    description: Enable HTTP Strict Transport Security headers
-    default: true
-
-  - key: enable_ipv6
-    label: Enable IPv6
-    type: boolean
-    description: Enable IPv6 support
-    default: false
-
 compose:
   image: traefik:v3.1
   container_name: traefik
@@ -173,6 +161,7 @@ compose:
   command: |
     --api.dashboard=true
     --api.insecure=false
+    --ping=true
     --entrypoints.web.address=:80
     --entrypoints.websecure.address=:443
     --providers.docker=true
@@ -195,10 +184,8 @@ defaults:
   dev:
     acme_environment: staging
     dashboard_subdomain: traefik-dev
-    enable_hsts: false
     enabled: true
   prod:
     acme_environment: production
     dashboard_subdomain: traefik
-    enable_hsts: true
     enabled: true

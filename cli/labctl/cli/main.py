@@ -13,11 +13,13 @@ from rich.panel import Panel
 
 from ..core.exceptions import HomeLabError
 from .commands import (
+    add_cmd,
     build_cmd,
     config_cmd,
     deploy_cmd,
     doctor_cmd,
     init_cmd,
+    lint_cmd,
     logs_cmd,
     migrate_cmd,
     status_cmd,
@@ -123,12 +125,20 @@ def init_command(
         "-s",
         help="Reconfigure a single service only (e.g. --service postgres)",
     ),
+    preset: Optional[str] = typer.Option(
+        None,
+        "--preset",
+        "-p",
+        help="Enable a preset stack: minimal, monitoring, collab, dev,"
+        " or a config/presets/<name>.yaml",
+    ),
 ) -> None:
     """
     🚀 Initialize or reconfigure home lab services
 
     Runs the category-based setup wizard. Existing values are shown as defaults.
     Use --service <id> to reconfigure just one service without touching others.
+    Use --preset <name> to enable a ready-made stack instead of picking services.
     Use --non-interactive for CI/scripted deployments.
     """
     try:
@@ -139,6 +149,7 @@ def init_command(
             profile=profile,
             non_interactive=non_interactive,
             service=service,
+            preset=preset,
         )
     except HomeLabError as e:
         console.print(f"[red]Error:[/red] {e.message}")
@@ -180,6 +191,81 @@ def validate_command(
         raise typer.Exit(1)
 
 
+@app.command("lint-schemas")
+def lint_schemas_command(
+    schemas_dir: str = typer.Option(
+        "config/services-v2",
+        "--schemas-dir",
+        "-d",
+        help="Directory containing service schemas",
+    ),
+    strict: bool = typer.Option(
+        True,
+        "--strict/--no-strict",
+        help="Fail on dead fields and dependency warnings",
+    ),
+) -> None:
+    """
+    🔍 Lint service schemas for dead fields, broken dependencies, and unsafe ports
+    """
+    try:
+        lint_cmd.run(schemas_dir=schemas_dir, strict=strict)
+    except HomeLabError as e:
+        console.print(f"[red]Lint failed:[/red] {e.message}")
+        raise typer.Exit(1)
+
+
+@app.command("add")
+def add_command(
+    from_compose: str = typer.Option(
+        ...,
+        "--from-compose",
+        help="Upstream docker-compose source: file path, http(s) URL, or '-' for stdin",
+    ),
+    service: Optional[str] = typer.Option(
+        None,
+        "--service",
+        help="Which service in the source to import (required if it defines several)",
+    ),
+    service_id: Optional[str] = typer.Option(
+        None,
+        "--id",
+        help="Override the generated service id",
+    ),
+    category: str = typer.Option(
+        "Imported",
+        "--category",
+        help="Category shown in the init wizard",
+    ),
+    schemas_dir: str = typer.Option(
+        "config/services-v2",
+        "--schemas-dir",
+        "-d",
+        help="Directory to write the schema into",
+    ),
+    force: bool = typer.Option(
+        False,
+        "--force",
+        help="Overwrite an existing schema",
+    ),
+) -> None:
+    """
+    📥 Add a service by importing an upstream docker-compose file
+    """
+    try:
+        add_cmd.run(
+            from_compose=from_compose,
+            service=service,
+            service_id=service_id,
+            category=category,
+            schemas_dir=schemas_dir,
+            force=force,
+        )
+    except HomeLabError as e:
+        console.print(f"[red]Add failed:[/red] {e.message}")
+        raise typer.Exit(1)
+
+
 @app.command("build")
 def build_command(
     config_file: str = config_file_option,
@@ -199,11 +285,17 @@ def build_command(
         "--force",
         help="Overwrite existing files",
     ),
+    fix: bool = typer.Option(
+        False,
+        "--fix",
+        help="Auto-reassign conflicting host ports and subdomains in config.yaml",
+    ),
 ) -> None:
     """
     🔨 Build Docker Compose configurations
 
-    Generate Docker Compose files from configuration.
+    Generate Docker Compose files from configuration. Fails on two services
+    claiming the same host port or hostname; --fix reassigns the second.
     """
     try:
         service_list = services.split(",") if services else None
@@ -212,6 +304,7 @@ def build_command(
             services=service_list,
             output_dir=output,
             force=force,
+            fix=fix,
         )
     except HomeLabError as e:
         console.print(f"[red]Build failed:[/red] {e.message}")

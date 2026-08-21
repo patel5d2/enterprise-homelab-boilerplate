@@ -22,27 +22,11 @@ fields:
     min: 1024
     max: 65535
 
-  - key: grafana_port
-    label: Grafana port (internal)
-    type: integer
-    description: Internal port for Grafana web interface
-    default: 3000
-    min: 1024
-    max: 65535
-
   - key: prometheus_subdomain
     label: Prometheus subdomain
     type: string
     description: Subdomain for Prometheus web interface
     default: prometheus
-    required: true
-    validate_regex: '^[a-zA-Z0-9][a-zA-Z0-9-]*[a-zA-Z0-9]*$'
-
-  - key: grafana_subdomain
-    label: Grafana subdomain
-    type: string
-    description: Subdomain for Grafana web interface
-    default: grafana
     required: true
     validate_regex: '^[a-zA-Z0-9][a-zA-Z0-9-]*[a-zA-Z0-9]*$'
 
@@ -53,108 +37,6 @@ fields:
     default: 30
     min: 1
     max: 365
-
-  - key: scrape_interval
-    label: Scrape interval
-    type: choice
-    description: How often to scrape metrics from targets
-    default: 15s
-    choices:
-      - 5s
-      - 15s
-      - 30s
-      - 60s
-
-  - key: grafana_admin_user
-    label: Grafana admin username
-    type: string
-    description: Grafana administrator username
-    default: admin
-    required: true
-    validate_regex: '^[a-zA-Z0-9_]+$'
-
-  - key: grafana_admin_password
-    label: Grafana admin password
-    type: password
-    description: Grafana administrator password
-    required: true
-    generate: true
-    length: 24
-
-  - key: enable_alertmanager
-    label: Enable AlertManager
-    type: boolean
-    description: Enable AlertManager for alert routing and management
-    default: true
-
-  - key: alertmanager_port
-    label: AlertManager port (internal)
-    type: integer
-    description: Internal port for AlertManager
-    default: 9093
-    show_if: 'enable_alertmanager == true'
-    min: 1024
-    max: 65535
-
-  - key: alertmanager_subdomain
-    label: AlertManager subdomain
-    type: string
-    description: Subdomain for AlertManager web interface
-    default: alerts
-    show_if: 'enable_alertmanager == true'
-    validate_regex: '^[a-zA-Z0-9][a-zA-Z0-9-]*[a-zA-Z0-9]*$'
-
-  - key: smtp_smarthost
-    label: SMTP server for alerts
-    type: string
-    description: SMTP server for sending email alerts (optional)
-    placeholder: smtp.gmail.com:587
-
-  - key: smtp_from
-    label: Alert from email
-    type: string
-    description: From email address for alerts
-    placeholder: alerts@example.com
-    show_if: 'smtp_smarthost != ""'
-    validate_regex: '^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
-
-  - key: smtp_auth_username
-    label: SMTP username
-    type: string
-    description: SMTP username for authentication
-    show_if: 'smtp_smarthost != ""'
-
-  - key: smtp_auth_password
-    label: SMTP password
-    type: password
-    description: SMTP password for authentication
-    show_if: 'smtp_smarthost != ""'
-    mask: true
-
-  - key: enable_node_exporter
-    label: Enable Node Exporter
-    type: boolean
-    description: Enable Node Exporter for system metrics
-    default: true
-
-  - key: enable_cadvisor
-    label: Enable cAdvisor
-    type: boolean
-    description: Enable cAdvisor for container metrics
-    default: true
-
-  - key: custom_dashboards
-    label: Install custom dashboards
-    type: multiselect
-    description: Additional dashboards to install
-    default: [docker, system, traefik]
-    choices:
-      - docker        # Docker container metrics
-      - system        # System resource metrics
-      - traefik       # Traefik reverse proxy metrics
-      - postgresql    # PostgreSQL database metrics
-      - redis         # Redis metrics
-      - nginx         # Nginx metrics
 
 compose:
   image: prom/prometheus:latest
@@ -196,21 +78,9 @@ compose:
 defaults:
   dev:
     prometheus_port: 9090
-    grafana_port: 3000
     retention_days: 7
-    scrape_interval: 30s
-    enable_alertmanager: false
-    enable_node_exporter: true
-    enable_cadvisor: false
-    custom_dashboards: [docker, system]
     enabled: true
   prod:
     prometheus_port: 9090
-    grafana_port: 3000
     retention_days: 30
-    scrape_interval: 15s
-    enable_alertmanager: true
-    enable_node_exporter: true
-    enable_cadvisor: true
-    custom_dashboards: [docker, system, traefik, postgresql, redis]
     enabled: true

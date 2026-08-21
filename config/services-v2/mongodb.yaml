@@ -29,50 +29,24 @@ fields:
   type: string
   description: Initial database name
   default: homelab
-- key: performance_cache_size
-  label: Performance Cache Size
-  type: string
-  description: WiredTiger cache size
-  default: 1GB
-- key: performance_max_connections
-  label: Performance Max Connections
-  type: integer
-  description: Maximum number of connections
-  default: 1000
-- key: backup_enabled
-  label: Backup Enabled
-  type: boolean
-  description: Enable automated backups
-  default: true
-- key: backup_schedule
-  label: Backup Schedule
-  type: string
-  description: Backup schedule (cron format)
-  default: 0 3 * * *
-- key: backup_retention_days
-  label: Backup Retention Days
-  type: integer
-  description: Number of days to keep backups
-  default: 30
 compose:
   image: mongo:7
   container_name: mongodb
   restart: unless-stopped
   ports:
-  - 27017:27017
+  - "27017:27017"
   volumes:
   - mongodb-data:/data/db
   - mongodb-config:/data/configdb
-  - mongodb-backups:/backups
   networks:
   - traefik
   environment:
   - key: MONGO_INITDB_ROOT_USERNAME
-    value: ${MONGO_ROOT_USERNAME}
+    from_field: database_root_username
   - key: MONGO_INITDB_ROOT_PASSWORD
-    value: ${MONGO_ROOT_PASSWORD}
+    from_field: database_root_password
   - key: MONGO_INITDB_DATABASE
-    value: ${MONGO_INITDB_DATABASE}
+    from_field: database_init_database
   - key: TZ
     value: ${TIMEZONE}
   command: mongod --auth --bind_ip_all

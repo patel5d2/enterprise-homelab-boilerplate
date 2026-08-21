@@ -8,7 +8,7 @@ from typing import List, Optional
 
 from rich.console import Console
 
-from ...core.compose import COMPOSE_DIR
+from ...core.compose import COMPOSE_DIR, compose_cmd
 from ...core.exceptions import HomeLabError
 
 console = Console()
@@ -41,7 +41,7 @@ def run(
 
     try:
         # Build docker compose logs command
-        cmd = ["docker", "compose", "-f", str(compose_file), "logs"]
+        cmd = compose_cmd(compose_file, "logs")
 
         if follow:
             cmd.append("-f")

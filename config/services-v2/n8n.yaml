@@ -48,20 +48,20 @@ compose:
   container_name: n8n
   restart: unless-stopped
   ports:
-  - 5678:5678
+  - "5678:5678"
   volumes:
   - n8n-data:/home/node/.n8n
   networks:
   - traefik
   environment:
   - key: N8N_HOST
-    value: n8n.${global:domain}
+    value: ${web_subdomain}.${global:domain}
   - key: N8N_PORT
     value: '5678'
   - key: N8N_PROTOCOL
     value: https
   - key: WEBHOOK_URL
-    value: https://n8n.${global:domain}/
+    value: https://${web_subdomain}.${global:domain}/
   - key: N8N_BASIC_AUTH_ACTIVE
     from_field: basic_auth_enabled
   - key: N8N_BASIC_AUTH_USER
@@ -71,16 +71,21 @@ compose:
   - key: N8N_ENCRYPTION_KEY
     from_field: encryption_key
   - key: DB_TYPE
-    value: postgres
+    value: postgresdb
   - key: DB_POSTGRESDB_HOST
     value: postgres
   - key: DB_POSTGRESDB_DATABASE
     value: n8n
   labels:
   - traefik.enable=true
-  - traefik.http.routers.n8n.rule=Host(`n8n.${global:domain}`)
+  - traefik.http.routers.n8n.rule=Host(`${web_subdomain}.${global:domain}`)
   - traefik.http.routers.n8n.tls.certresolver=letsencrypt
   - traefik.http.services.n8n.loadbalancer.server.port=5678
+  depends_on:
+    postgresql:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
 defaults:
   dev:
     enabled: false

@@ -1,7 +1,7 @@
 # Enterprise Home Lab Boilerplate Makefile
 # Provides convenient commands for managing the home lab infrastructure
 
-.PHONY: help bootstrap bootstrap-ci bootstrap-dry-run init validate build deploy status logs stop clean install install-dev dev hooks test lint typecheck format guide doctor check-prereqs version quickstart tf-plan tf-apply docker-build docker-pull docker-logs docker-clean
+.PHONY: help bootstrap bootstrap-ci bootstrap-dry-run init validate build deploy status logs stop clean install install-dev dev hooks test lint lint-schemas typecheck format guide doctor check-prereqs version quickstart tf-plan tf-apply docker-build docker-pull docker-logs docker-clean
 
 # Virtual Environment
 VENV ?= venv
@@ -102,6 +102,10 @@ lint: ## Run linting (same three checks as CI)
 	$(PYTHON) -m black --check cli/ tests/
 	$(PYTHON) -m isort --check-only cli/ tests/
 	$(PYTHON) -m flake8 cli/ tests/
+
+lint-schemas: ## Lint service schemas for dead fields and broken dependencies
+	@echo "🔍 Linting service schemas..."
+	$(LABCTL) lint-schemas
 
 typecheck: ## Run mypy (not yet clean — not part of `make lint` or CI)
 	@echo "🔍 Running mypy..."

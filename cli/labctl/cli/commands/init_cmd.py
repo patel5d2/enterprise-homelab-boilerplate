@@ -5,6 +5,7 @@ Changes vs legacy:
   • Category-by-category service selection (not raw ID list)
   • Dual-write: secrets → .env,  non-secrets → config.yaml
   • --service <id>  to reconfigure just one service
+  • --preset <name> to enable a named stack instead of answering every question
   • --non-interactive / --profile for CI/scripted use
   • Idempotent: existing values loaded as defaults, Enter keeps them
 """
@@ -20,7 +21,8 @@ from rich.table import Table
 
 from ...core.config_writer import save_config_to_yaml
 from ...core.exceptions import HomeLabError
-from ...core.secrets import SECRET_FILE_MODE
+from ...core.presets import load_preset, preset_seed
+from ...core.secrets import SECRET_FILE_MODE, SecretGenerationError, generate_htpasswd_hash
 from ...core.services.schema import load_service_schemas
 from ..wizard.orchestrator import WizardOrchestrator
 
@@ -36,6 +38,7 @@ def run(
     profile: Optional[str] = None,
     non_interactive: bool = False,
     service: Optional[str] = None,  # --service <id> — reconfigure one service
+    preset: Optional[str] = None,  # --preset <name> — enable a named stack
 ) -> None:
     """Initialize or reconfigure the home lab configuration."""
 
@@ -54,7 +57,9 @@ def run(
             pass
 
     # ── Handle already-existing config ────────────────────────────────────
-    if config_path.exists() and not force and not service:
+    # --service and --preset are explicit intents, so they run against an
+    # existing config instead of short-circuiting to "already exists".
+    if config_path.exists() and not force and not service and not preset:
         console.print(f"[green]✓ Configuration already exists at {config_file}[/green]")
 
         if non_interactive or not interactive:
@@ -93,6 +98,27 @@ def run(
 
     orchestrator = WizardOrchestrator(service_schemas)
 
+    # ── Apply preset ───────────────────────────────────────────────────────
+    # A preset is just a seed: pre-enabled services in the config the wizard
+    # already reads as defaults, so both the interactive and non-interactive
+    # paths pick it up with no branching of their own.
+    if preset:
+        stack = load_preset(preset, presets_dir=project_root / "config" / "presets")
+        seed = preset_seed(stack, service_schemas)
+        services = existing_config.setdefault("services", {})
+        # The preset defines the stack — anything outside it is switched off,
+        # but its previously-configured values are kept so this is not a reset.
+        for cfg in services.values():
+            if isinstance(cfg, dict):
+                cfg["enabled"] = False
+        for sid, overrides in seed.items():
+            services.setdefault(sid, {}).update(overrides)
+        profile = profile or stack["profile"]
+        console.print(
+            f"\n[blue]📦 Preset [bold]{preset}[/bold] → {', '.join(sorted(seed))}"
+            f"  [dim](profile: {profile})[/dim][/blue]"
+        )
+
     # ── Run wizard ─────────────────────────────────────────────────────────
     try:
         if service:
@@ -129,6 +155,7 @@ def run(
     try:
         # Strip env_vars from config before writing config.yaml
         env_vars = config_data.pop("env_vars", {})
+        _derive_global_env(config_data, env_vars)
 
         save_config_to_yaml(config_data, config_path)
         console.print(f"\n[green]✅ Configuration saved → {config_file}[/green]")
@@ -143,13 +170,54 @@ def run(
         raise HomeLabError(f"Failed to save configuration: {exc}")
 
     # ── Create directory structure ─────────────────────────────────────────
-    _create_directories(config_path.parent)
+    # Project root, not config/ — that is where build writes compose/ and where
+    # deploy, doctor and .gitignore all look. Rooting it at config/ produced a
+    # nested config/config/secrets and a compose/ nobody read.
+    _create_directories(project_root)
 
     # ── Next steps ─────────────────────────────────────────────────────────
     _show_next_steps(config_data)
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
+
+
+def _derive_global_env(config_data: dict, env_vars: dict) -> None:
+    """Fill in the .env variables the compose file references but no field owns.
+
+    Compose substitutes a blank string for anything missing from .env, so without
+    this the generated stack ships with TZ="" and — worse — a Traefik dashboard
+    whose basic-auth user list is empty. Derived, never prompted: every value here
+    is already known from core settings or the generated dashboard password.
+    """
+    core = config_data.get("core", {})
+    env_vars.setdefault("DOMAIN", core.get("domain", "homelab.local"))
+    env_vars.setdefault("TIMEZONE", core.get("timezone", "UTC"))
+    env_vars.setdefault("TZ", env_vars["TIMEZONE"])
+
+    traefik = config_data.get("services", {}).get("traefik", {})
+    if not isinstance(traefik, dict) or not traefik.get("enabled"):
+        return
+
+    # config.yaml stores a "${TRAEFIK_DASHBOARD_PASSWORD}" reference, not the secret
+    ref = str(traefik.get("dashboard_password") or "")
+    password = env_vars.get(ref[2:-1], "") if ref.startswith("${") else ref
+    if not password:
+        return
+
+    try:
+        line = generate_htpasswd_hash(traefik.get("dashboard_user") or "admin", password)
+    except SecretGenerationError as exc:
+        console.print(
+            f"[yellow]⚠  Traefik dashboard auth not generated: {exc}[/yellow]\n"
+            "[dim]   The dashboard will reject all logins until"
+            " TRAEFIK_DASHBOARD_USERS is set in .env[/dim]"
+        )
+        return
+
+    # '$' must be doubled: compose expands variables inside .env values too, so a
+    # raw bcrypt hash gets truncated at its first '$'. (Verified with `compose config`.)
+    env_vars.setdefault("TRAEFIK_DASHBOARD_USERS", line.replace("$", "$$"))
 
 
 def _merge_env_file(env_path: Path, new_vars: dict) -> None:

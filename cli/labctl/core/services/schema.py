@@ -9,7 +9,7 @@ import re
 from enum import Enum
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Set, Union
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -54,8 +54,12 @@ class ComposeEnvSource(BaseModel):
     @field_validator("key")
     @classmethod
     def validate_env_key(cls, v):
-        if not re.match(r"^[A-Z][A-Z0-9_]*$", v):
-            raise ValueError("Environment variable must be uppercase alphanumeric with underscores")
+        # Env var names are case-sensitive, and mixed-case ones are real
+        # (JELLYFIN_PublishedServerUrl). Forcing uppercase renamed the variable,
+        # so the container silently ignored the setting. UPPER_SNAKE stays the
+        # convention for hand-written schemas; this only stops it being a hard error.
+        if not re.match(r"^[A-Za-z_][A-Za-z0-9_.]*$", v):
+            raise ValueError("Environment variable must be alphanumeric with underscores or dots")
         return v
 
     model_config = ConfigDict(extra="forbid")
@@ -360,57 +364,169 @@ def load_service_schemas(
     return schemas
 
 
-def validate_service_schema(schema: ServiceSchema) -> List[str]:
+def _extract_references_from_text(text: str) -> Set[str]:
+    """Extract field references from templates, expressions, and string values."""
+    if not text:
+        return set()
+    refs = set()
+    # Every templated region is an expression, so pull out every identifier it
+    # contains. Matching only the first token missed real references and reported
+    # them as dead fields: '<< {...}[rdb_save_frequency] >>' (subscript),
+    # '${generate:htpasswd:user:pass}' (colon form), '<% if enable_2fa %>' (block).
+    # Over-matching here is safe — a stray word just isn't a field key.
+    for region in re.findall(r"\$\{([^}]*)\}|<<(.*?)>>|<%(.*?)%>", text, re.S):
+        for part in region:
+            refs.update(re.findall(r"[a-zA-Z_][a-zA-Z0-9_]*", part))
+    # Bare expressions (show_if / env condition): 'field == x', 'has_field', '!field'
+    refs.update(re.findall(r"\b([a-zA-Z][a-zA-Z0-9_]*)\s*(?:==|!=|=)", text))
+    for m in re.findall(r"\bhas_([a-zA-Z0-9_]+)", text):
+        refs.add(m)
+    for m in re.findall(r"!([a-zA-Z][a-zA-Z0-9_]*)", text):
+        refs.add(m)
+    return refs
+
+
+def validate_service_schema(
+    schema: ServiceSchema, all_service_ids: Optional[Set[str]] = None
+) -> List[str]:
     """
-    Validate a service schema for common issues
+    Validate a service schema for common issues, dead fields, and dependency targets.
 
     Args:
         schema: ServiceSchema to validate
+        all_service_ids: Optional set of all known service IDs to validate depends_on against
 
     Returns:
         List of validation error messages (empty if valid)
     """
     errors = []
-
-    # Check field references in conditional expressions
     field_keys = {field.key for field in schema.fields}
+    referenced_fields: Set[str] = set()
 
+    # 1. Inspect field-level conditions and dependencies
     for field in schema.fields:
-        # Validate show_if/hidden_if expressions reference valid fields
         for expr_attr in ["show_if", "hidden_if"]:
             expr = getattr(field, expr_attr)
             if expr:
-                # Simple validation - just check if referenced fields exist
-                # In a real implementation, you'd want a proper expression parser
-                referenced_fields = re.findall(r"\b([a-zA-Z_][a-zA-Z0-9_]*)\s*==", expr)
-                for ref_field in referenced_fields:
-                    if ref_field not in field_keys:
+                refs = _extract_references_from_text(expr)
+                for ref_field in refs:
+                    if ref_field not in field_keys and ref_field not in (
+                        "true",
+                        "false",
+                        "dev",
+                        "prod",
+                    ):
                         errors.append(
                             f"Field '{field.key}' references unknown field "
                             f"'{ref_field}' in {expr_attr}"
                         )
+                referenced_fields.update(refs)
 
-        # Validate depends_on references
         if field.depends_on:
             for dep_field in field.depends_on:
                 if dep_field not in field_keys:
                     errors.append(f"Field '{field.key}' depends on unknown field '{dep_field}'")
+                referenced_fields.add(dep_field)
 
-    # Check compose environment references
-    if schema.compose.environment:
-        for env_var in schema.compose.environment:
-            if env_var.from_field and env_var.from_field not in field_keys:
-                errors.append(
-                    f"Environment variable '{env_var.key}' references unknown "
-                    f"field '{env_var.from_field}'"
-                )
+    # Helper to scan environment sources
+    def scan_env_sources(env_sources: Optional[List[ComposeEnvSource]]) -> None:
+        if not env_sources:
+            return
+        for env_var in env_sources:
+            if env_var.from_field:
+                if env_var.from_field not in field_keys:
+                    errors.append(
+                        f"Environment variable '{env_var.key}' references unknown field "
+                        f"'{env_var.from_field}'"
+                    )
+                referenced_fields.add(env_var.from_field)
+            if env_var.value:
+                referenced_fields.update(_extract_references_from_text(str(env_var.value)))
+            if env_var.template:
+                referenced_fields.update(_extract_references_from_text(str(env_var.template)))
+            if env_var.condition:
+                referenced_fields.update(_extract_references_from_text(str(env_var.condition)))
 
-    # Validate dependencies exist (this would need service registry in real
-    # implementation)
-    # For now, just validate they're reasonable service names
+    # Helper to scan general strings (commands, labels, ports, volumes, healthcheck)
+    def scan_text_items(items: Optional[Union[str, List[Any]]]) -> None:
+        if not items:
+            return
+        if isinstance(items, str):
+            referenced_fields.update(_extract_references_from_text(items))
+        elif isinstance(items, list):
+            for item in items:
+                referenced_fields.update(_extract_references_from_text(str(item)))
+
+    # 2. Inspect main compose configuration
+    if schema.compose:
+        scan_env_sources(schema.compose.environment)
+        scan_text_items(schema.compose.command)
+        scan_text_items(schema.compose.entrypoint)
+        scan_text_items(schema.compose.ports)
+        scan_text_items(schema.compose.volumes)
+        scan_text_items(schema.compose.labels)
+        if schema.compose.healthcheck and schema.compose.healthcheck.test:
+            scan_text_items(schema.compose.healthcheck.test)
+
+        # Port validation
+        if schema.compose.ports:
+            for port in schema.compose.ports:
+                if not isinstance(port, str):
+                    errors.append(
+                        f"Port mapping must be a quoted string, got {type(port).__name__}: {port}"
+                    )
+                elif not re.match(r"^[0-9\$\{\}\<\>\_\-a-zA-Z\.\:]+(/[a-z0-9]+)?$", port.strip()):
+                    errors.append(f"Invalid port specification format: '{port}'")
+
+        # Check depends_on service names
+        valid_targets = set(all_service_ids) if all_service_ids else set()
+        if schema.compose.additional_services:
+            valid_targets.update(schema.compose.additional_services.keys())
+        valid_targets.add(schema.id)
+
+        if schema.compose.depends_on and all_service_ids:
+            for dep_target in schema.compose.depends_on.keys():
+                if dep_target not in valid_targets:
+                    errors.append(
+                        f"Service '{schema.id}' depends_on references unknown "
+                        f"service '{dep_target}'"
+                    )
+
+        # 3. Inspect additional sidecar services
+        if schema.compose.additional_services:
+            for sidecar_id, sidecar in schema.compose.additional_services.items():
+                if sidecar.enabled_when:
+                    referenced_fields.update(_extract_references_from_text(sidecar.enabled_when))
+                scan_env_sources(sidecar.environment)
+                scan_text_items(sidecar.command)
+                scan_text_items(sidecar.entrypoint)
+                scan_text_items(sidecar.ports)
+                scan_text_items(sidecar.volumes)
+                scan_text_items(sidecar.labels)
+
+                if sidecar.depends_on and all_service_ids:
+                    for dep_target in sidecar.depends_on.keys():
+                        if dep_target not in valid_targets:
+                            errors.append(
+                                f"Sidecar '{sidecar_id}' depends_on references unknown "
+                                f"service '{dep_target}'"
+                            )
+
+    # 4. Dead field check: every declared field (except enabled and core globals) must be referenced
+    IGNORED_GLOBAL_FIELDS = {"enabled", "domain", "email", "timezone"}
+    dead_fields = (field_keys - IGNORED_GLOBAL_FIELDS) - referenced_fields
+    if dead_fields:
+        errors.append(
+            f"Service '{schema.id}' has unreferenced dead field(s): "
+            f"{', '.join(sorted(dead_fields))}"
+        )
+
+    # 5. Validate dependencies format
     for dep in schema.dependencies:
         if not re.match(r"^[a-z][a-z0-9_]*$", dep):
             errors.append(f"Invalid dependency name format: '{dep}'")
+        elif all_service_ids and dep not in all_service_ids:
+            errors.append(f"Service '{schema.id}' declares missing dependency '{dep}'")
 
     return errors
 

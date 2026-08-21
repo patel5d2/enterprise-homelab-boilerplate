@@ -11,7 +11,7 @@ import yaml
 from rich.console import Console
 from rich.progress import Progress
 
-from ...core.compose import COMPOSE_DIR
+from ...core.compose import COMPOSE_DIR, compose_cmd
 from ...core.config import Config, LabConfig
 from ...core.exceptions import DeploymentError, HomeLabError
 
@@ -71,8 +71,9 @@ def run(
             _create_networks()
             progress.update(deploy_task, advance=10)
 
-            # Check for environment file
-            env_file = compose_path / ".env"
+            # Check for environment file — project root, where labctl init and
+            # doctor both expect it (and where compose_cmd points --env-file)
+            env_file = compose_path.resolve().parent / ".env"
             if not env_file.exists():
                 console.print("[yellow]⚠️  .env file not found. Attempting to generate...[/yellow]")
 
@@ -105,14 +106,10 @@ def run(
 
             # Deploy all services
             progress.update(deploy_task, description="Deploying services...")
-            _deploy_compose_stack(compose_path, "docker-compose.yml", services, detach)
-            progress.update(deploy_task, advance=60)
-
-            # Wait for services to be healthy
-            if wait:
-                progress.update(deploy_task, description="Waiting for services...")
-                _wait_for_services(config, timeout)
-                progress.update(deploy_task, advance=5)
+            _deploy_compose_stack(
+                compose_path, "docker-compose.yml", services, detach, wait, timeout
+            )
+            progress.update(deploy_task, advance=65)
 
         console.print("\n[green]✅ Deployment completed successfully![/green]")
         _show_deployment_info(config, compose_path)
@@ -158,7 +155,12 @@ def _create_networks() -> None:
 
 
 def _deploy_compose_stack(
-    compose_path: Path, compose_file: str, services: Optional[List[str]], detach: bool
+    compose_path: Path,
+    compose_file: str,
+    services: Optional[List[str]],
+    detach: bool,
+    wait: bool = False,
+    timeout: int = 300,
 ) -> None:
     """Deploy a specific compose stack"""
 
@@ -167,10 +169,15 @@ def _deploy_compose_stack(
     if not compose_file_path.exists():
         return
 
-    cmd = ["docker", "compose", "-f", str(compose_file_path), "up"]
+    cmd = compose_cmd(compose_file_path, "up")
 
     if detach:
         cmd.append("-d")
+        if wait:
+            # Compose's own --wait honors every healthcheck in the file and exits
+            # non-zero on an unhealthy container. It replaced a hand-rolled poll
+            # that matched container names by substring and only ever warned.
+            cmd += ["--wait", "--wait-timeout", str(timeout)]
 
     if services:
         cmd.extend(services)
@@ -180,10 +187,9 @@ def _deploy_compose_stack(
         console.print(f"[dim]✓ Deployed {compose_file}[/dim]")
 
     except subprocess.CalledProcessError as e:
-        error_msg = e.stderr or e.stdout or "Unknown error"
-        console.print(
-            f"[yellow]Warning: Failed to deploy {compose_file}: {error_msg[:100]}...[/yellow]"
-        )
+        # Must raise: a swallowed failure here still printed "Deployment completed
+        # successfully" with nothing running.
+        raise DeploymentError(f"docker compose up failed: {(e.stderr or e.stdout or '').strip()}")
 
 
 def _wait_for_services(config: Config, timeout: int) -> None:

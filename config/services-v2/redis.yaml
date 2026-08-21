@@ -91,21 +91,6 @@ fields:
       - everysec
       - "no"
 
-  - key: enable_clustering
-    label: Enable clustering
-    type: boolean
-    description: Enable Redis cluster mode (requires multiple nodes)
-    default: false
-
-  - key: cluster_nodes
-    label: Cluster nodes
-    type: integer
-    description: Number of cluster nodes to deploy
-    default: 3
-    show_if: 'enable_clustering == true'
-    min: 3
-    max: 9
-
   - key: log_level
     label: Log level
     type: choice

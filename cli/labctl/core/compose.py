@@ -12,6 +12,7 @@ from rich.console import Console
 
 from .config import Config, LabConfig
 from .services.schema import ServiceSchema, load_service_schemas
+from .terraform import hostnames
 
 console = Console()
 
@@ -30,6 +31,89 @@ ENV_TEMPLATE_HINTS = {
     "DOMAIN": "homelab.example.com",
     "TRAEFIK_DASHBOARD_USERS": "admin:$$2y$$10$$replace-with-htpasswd-nb-output",
 }
+
+
+def compose_cmd(compose_file: Union[str, Path], *args: str) -> List[str]:
+    """`docker compose` argv for a generated stack, wired to the project-root .env.
+
+    Given `-f compose/docker-compose.yml`, compose looks for .env *beside the
+    compose file*, so the root .env that `labctl init` writes was never read and
+    every ${VAR} in the file silently became an empty string — a Traefik
+    dashboard with no basic-auth users, a database with a blank password.
+
+    The project directory is deliberately left alone: changing it would rename
+    the compose project and orphan the volumes of anyone already deployed.
+    """
+    path = Path(compose_file)
+    cmd = ["docker", "compose", "-f", str(path)]
+    env_file = path.resolve().parent.parent / ".env"
+    if env_file.exists():
+        # A missing --env-file path is a hard error in compose, hence the check.
+        cmd += ["--env-file", str(env_file)]
+    return cmd + list(args)
+
+
+def host_ports(service: Dict[str, Any]) -> List[str]:
+    """The host-side bindings of one compose service: '8080/tcp', '127.0.0.1:5432/tcp'.
+
+    Address and protocol are both kept in the key: 127.0.0.1:8080 does not clash
+    with 0.0.0.0:8080, and one service publishing 53/tcp *and* 53/udp — which
+    Pi-hole does — is not a clash with itself.
+    """
+    found: List[str] = []
+    for entry in service.get("ports") or []:
+        if isinstance(entry, dict):  # long syntax
+            if entry.get("published"):
+                found.append(f"{entry['published']}/{entry.get('protocol', 'tcp')}")
+            continue
+        text, _, protocol = str(entry).partition("/")
+        parts = text.split(":")
+        if len(parts) > 1:  # a lone '3000' is container-only: random host port
+            found.append(f"{':'.join(parts[:-1])}/{protocol or 'tcp'}")
+    return found
+
+
+def find_conflicts(compose: Dict[str, Any]) -> Dict[str, Dict[str, List[str]]]:
+    """Host ports and Traefik hostnames claimed by more than one service.
+
+    Worth catching at build time: a port clash fails the whole `docker compose
+    up` with a message that names neither service usefully, and two services
+    sharing a Host() rule is worse — Traefik takes one and silently drops the
+    other, so the stack looks healthy while a route is simply wrong.
+
+    Returns ``{"ports": {binding: [service, …]}, "hosts": {host: [service, …]}}``
+    containing only the entries with more than one claimant.
+    """
+    ports: Dict[str, List[str]] = {}
+    hosts: Dict[str, List[str]] = {}
+
+    for service_id, service in (compose.get("services") or {}).items():
+        for binding in host_ports(service):
+            ports.setdefault(binding, []).append(service_id)
+        for host in hostnames({"services": {service_id: service}}):
+            hosts.setdefault(host, []).append(service_id)
+
+    # Names are deduplicated but the >1 test is on the raw count: one service
+    # publishing the same binding twice is also a compose error, and reporting it
+    # once by name is clearer than listing it twice.
+    return {
+        "ports": {k: sorted(set(v)) for k, v in ports.items() if len(v) > 1},
+        "hosts": {k: sorted(set(v)) for k, v in hosts.items() if len(v) > 1},
+    }
+
+
+def port_number(binding: str) -> int:
+    """The port out of a host binding: '127.0.0.1:5432/tcp' → 5432."""
+    return int(str(binding).split("/")[0].rsplit(":", 1)[-1])
+
+
+def next_free_port(taken: Any, start: int) -> int:
+    """First port at or above ``start`` that nothing in ``taken`` claims."""
+    claimed = {port_number(t) for t in taken}
+    port = start
+    while port in claimed:
+        port += 1
+    return port
 
 
 class ComposeGenerator:
@@ -103,11 +187,14 @@ class ComposeGenerator:
         if not schema.compose.image:
             raise ValueError(f"Service {service_id} schema missing required 'image' field")
 
+        # Honor the schema's own container_name/restart/networks instead of hardcoding.
+        # container_name matters for cross-service DNS: nextcloud reaches the database
+        # at host `postgres` only because postgresql's schema names its container that.
         compose_service = {
             "image": schema.compose.image,
-            "container_name": service_id,
-            "restart": "unless-stopped",
-            "networks": ["traefik"],
+            "container_name": schema.compose.container_name or service_id,
+            "restart": schema.compose.restart or "unless-stopped",
+            "networks": schema.compose.networks or ["traefik"],
             **self._default_hardening(schema),
         }
 
@@ -198,11 +285,29 @@ class ComposeGenerator:
                         for cmd in command
                     ]
 
+            if hasattr(schema.compose, "entrypoint") and schema.compose.entrypoint:
+                entrypoint = schema.compose.entrypoint
+                if isinstance(entrypoint, str):
+                    compose_service["entrypoint"] = self._substitute_template(
+                        entrypoint, service_id, service_config
+                    )
+                elif isinstance(entrypoint, list):
+                    compose_service["entrypoint"] = [
+                        self._substitute_template(ep, service_id, service_config)
+                        for ep in entrypoint
+                    ]
+
             if hasattr(schema.compose, "cap_add") and schema.compose.cap_add:
                 compose_service["cap_add"] = schema.compose.cap_add
 
             if hasattr(schema.compose, "privileged") and schema.compose.privileged:
                 compose_service["privileged"] = schema.compose.privileged
+
+            if hasattr(schema.compose, "dns") and schema.compose.dns:
+                compose_service["dns"] = schema.compose.dns
+
+            if hasattr(schema.compose, "devices") and schema.compose.devices:
+                compose_service["devices"] = schema.compose.devices
         except Exception as e:
             console.print(
                 f"[yellow]Warning: Failed to add additional properties "
@@ -263,13 +368,10 @@ class ComposeGenerator:
 
         return compose_service
 
-    def _build_environment_from_schema(
-        self, service_id: str, service_config: Any, schema: ServiceSchema
-    ) -> List[str]:
-        """Build environment variables from schema and config"""
+    def _env_list(self, service_id: str, service_config: Any, env_sources: List[Any]) -> List[str]:
+        """Build environment variable strings from a list of ComposeEnvSource items."""
         environment = []
-
-        for env_source in schema.compose.environment:
+        for env_source in env_sources:
             env_key = env_source.key
             env_value = None
 
@@ -277,7 +379,6 @@ class ComposeGenerator:
             # so the from_field branch would otherwise shadow it and emit the raw
             # field value (e.g. ACME_CASERVER=production instead of the ACME URL).
             if env_source.value_map and env_source.from_field:
-                # Use value mapping based on field value
                 field_value = self._field_value(service_id, service_config, env_source.from_field)
                 if field_value is not None and str(field_value) in env_source.value_map:
                     env_value = env_source.value_map[str(field_value)]
@@ -325,12 +426,20 @@ class ComposeGenerator:
 
             # Apply condition if present
             if env_source.condition and not self._evaluate_condition(
-                env_source.condition, service_config
+                env_source.condition, service_config, service_id=service_id
             ):
                 continue
 
             if env_value is not None:
                 environment.append(f"{env_key}={env_value}")
+
+        return environment
+
+    def _build_environment_from_schema(
+        self, service_id: str, service_config: Any, schema: ServiceSchema
+    ) -> List[str]:
+        """Build environment variables from schema and config"""
+        environment = self._env_list(service_id, service_config, schema.compose.environment or [])
 
         # Add custom environment variables
         custom_env = self._get_custom_environment(service_id)
@@ -591,45 +700,217 @@ class ComposeGenerator:
 
         return result
 
-    def _evaluate_condition(self, condition: str, service_config: Any) -> bool:
-        """Evaluate simple conditions for environment variables"""
+    def _evaluate_condition(
+        self, condition: str, service_config: Any, service_id: Optional[str] = None
+    ) -> bool:
+        """Evaluate conditions for environment variables, sidecars, and visibility.
+
+        Supports:
+          - '||' / ' or ' (disjunction)
+          - '&&' / ' and ' (conjunction)
+          - 'field == "val"' / 'field == val' / 'field == true' / 'field == false'
+          - 'field != "val"' / 'field != val' / 'field != ""'
+          - 'has_field'
+          - '!field'
+          - 'field' (truthiness)
+        """
         if not condition:
             return True
 
-        # Handle simple field existence checks
-        if condition.startswith("has_"):
-            field_name = condition[4:]  # Remove 'has_' prefix
-            if isinstance(service_config, dict):
-                return field_name in service_config and service_config[field_name] is not None
-            elif hasattr(service_config, field_name):
-                return getattr(service_config, field_name) is not None
+        condition = condition.strip()
 
-        # Handle field value comparisons (field=value)
-        if "=" in condition:
-            field, expected_value = condition.split("=", 1)
+        # Handle OR
+        if "||" in condition:
+            return any(
+                self._evaluate_condition(part.strip(), service_config, service_id)
+                for part in condition.split("||")
+            )
+        if " or " in condition:
+            return any(
+                self._evaluate_condition(part.strip(), service_config, service_id)
+                for part in condition.split(" or ")
+            )
+
+        # Handle AND
+        if "&&" in condition:
+            return all(
+                self._evaluate_condition(part.strip(), service_config, service_id)
+                for part in condition.split("&&")
+            )
+        if " and " in condition:
+            return all(
+                self._evaluate_condition(part.strip(), service_config, service_id)
+                for part in condition.split(" and ")
+            )
+
+        # Helper to get field value
+        def get_val(f_name: str) -> Any:
+            f_name = f_name.strip()
+            if service_id:
+                val = self._field_value(service_id, service_config, f_name)
+                if val is not None:
+                    return val
             if isinstance(service_config, dict):
-                actual_value = service_config.get(field)
-            elif hasattr(service_config, field):
-                actual_value = getattr(service_config, field)
+                return service_config.get(f_name)
+            elif hasattr(service_config, f_name):
+                return getattr(service_config, f_name)
+            return None
+
+        def clean_operand(op: str) -> str:
+            op = op.strip()
+            if (op.startswith('"') and op.endswith('"')) or (
+                op.startswith("'") and op.endswith("'")
+            ):
+                return op[1:-1]
+            return op
+
+        # != comparison
+        if "!=" in condition:
+            field, expected = condition.split("!=", 1)
+            actual = get_val(field)
+            expected_clean = clean_operand(expected)
+            if expected_clean.lower() in ("true", "false"):
+                exp_bool = expected_clean.lower() == "true"
+                act_bool = bool(actual) if actual is not None else False
+                return act_bool != exp_bool
+            if actual is None:
+                actual_str = ""
             else:
-                return False
-            return str(actual_value) == expected_value
+                actual_str = str(actual)
+            return actual_str != expected_clean
 
-        # Handle negation (!field)
+        # == comparison
+        if "==" in condition:
+            field, expected = condition.split("==", 1)
+            actual = get_val(field)
+            expected_clean = clean_operand(expected)
+            if expected_clean.lower() in ("true", "false"):
+                exp_bool = expected_clean.lower() == "true"
+                act_bool = bool(actual) if actual is not None else False
+                return act_bool == exp_bool
+            if actual is None:
+                actual_str = ""
+            else:
+                actual_str = str(actual)
+            return actual_str == expected_clean
+
+        # Single = comparison
+        if "=" in condition:
+            field, expected = condition.split("=", 1)
+            actual = get_val(field)
+            expected_clean = clean_operand(expected)
+            if expected_clean.lower() in ("true", "false"):
+                exp_bool = expected_clean.lower() == "true"
+                act_bool = bool(actual) if actual is not None else False
+                return act_bool == exp_bool
+            if actual is None:
+                actual_str = ""
+            else:
+                actual_str = str(actual)
+            return actual_str == expected_clean
+
+        # has_ check
+        if condition.startswith("has_"):
+            field_name = condition[4:].strip()
+            val = get_val(field_name)
+            return val is not None and val != ""
+
+        # Negation !
         if condition.startswith("!"):
-            field_name = condition[1:]
-            if isinstance(service_config, dict):
-                return not service_config.get(field_name)
-            elif hasattr(service_config, field_name):
-                return not getattr(service_config, field_name)
+            field_name = condition[1:].strip()
+            val = get_val(field_name)
+            return not bool(val)
 
-        # Default: check if field exists and is truthy
-        if isinstance(service_config, dict):
-            return bool(service_config.get(condition))
-        elif hasattr(service_config, condition):
-            return bool(getattr(service_config, condition))
+        # Default: truthiness
+        val = get_val(condition)
+        return bool(val)
 
-        return True
+    def _build_additional_services(
+        self, service_id: str, service_config: Any, schema: ServiceSchema
+    ) -> Dict[str, Any]:
+        """Build additional services declared under schema.compose.additional_services"""
+        additional = {}
+        if not schema.compose or not schema.compose.additional_services:
+            return additional
+
+        for sidecar_id, sidecar in schema.compose.additional_services.items():
+            if sidecar.enabled_when and not self._evaluate_condition(
+                sidecar.enabled_when, service_config, service_id=service_id
+            ):
+                continue
+
+            sidecar_dict: Dict[str, Any] = {
+                "image": sidecar.image,
+                "container_name": sidecar.container_name or sidecar_id,
+                "restart": sidecar.restart or "unless-stopped",
+                "networks": sidecar.networks or ["traefik"],
+                **self._default_hardening(schema),
+            }
+
+            if sidecar.environment:
+                sidecar_dict["environment"] = self._env_list(
+                    service_id, service_config, sidecar.environment
+                )
+
+            if sidecar.ports:
+                sidecar_dict["ports"] = [
+                    self._substitute_template(p, service_id, service_config) for p in sidecar.ports
+                ]
+
+            if sidecar.volumes:
+                vols = [
+                    self._substitute_template(v, service_id, service_config)
+                    for v in sidecar.volumes
+                ]
+                sidecar_dict["volumes"] = vols
+                self._register_volumes(sidecar_id, vols)
+
+            if sidecar.labels:
+                sidecar_dict["labels"] = [
+                    self._substitute_template(lbl, service_id, service_config)
+                    for lbl in sidecar.labels
+                ]
+
+            if sidecar.depends_on:
+                sidecar_dict["depends_on"] = {
+                    dep: {"condition": dep_cfg.condition}
+                    for dep, dep_cfg in sidecar.depends_on.items()
+                }
+
+            if sidecar.command:
+                if isinstance(sidecar.command, str):
+                    sidecar_dict["command"] = self._substitute_template(
+                        sidecar.command, service_id, service_config
+                    )
+                elif isinstance(sidecar.command, list):
+                    sidecar_dict["command"] = [
+                        self._substitute_template(c, service_id, service_config)
+                        for c in sidecar.command
+                    ]
+
+            if sidecar.entrypoint:
+                if isinstance(sidecar.entrypoint, str):
+                    sidecar_dict["entrypoint"] = self._substitute_template(
+                        sidecar.entrypoint, service_id, service_config
+                    )
+                elif isinstance(sidecar.entrypoint, list):
+                    sidecar_dict["entrypoint"] = [
+                        self._substitute_template(ep, service_id, service_config)
+                        for ep in sidecar.entrypoint
+                    ]
+
+            if sidecar.cap_add:
+                sidecar_dict["cap_add"] = sidecar.cap_add
+
+            if sidecar.privileged:
+                sidecar_dict["privileged"] = sidecar.privileged
+
+            if sidecar.devices:
+                sidecar_dict["devices"] = sidecar.devices
+
+            additional[sidecar_id] = sidecar_dict
+
+        return additional
 
     def _get_custom_environment(self, service_id: str) -> Dict[str, str]:
         """Get custom environment variables for a service"""
@@ -673,6 +954,8 @@ class ComposeGenerator:
 
     def generate_compose(self) -> Dict[str, Any]:
         """Generate complete docker-compose configuration"""
+        self.services = {}
+        self.volumes = {}
         # Get enabled services
         enabled_services = self._get_enabled_services()
 
@@ -684,12 +967,18 @@ class ComposeGenerator:
                 compose_service = self._generate_service_from_schema(
                     service_id, service_config, schema
                 )
+                if compose_service:
+                    self.services[service_id] = compose_service
+
+                # Also generate additional sidecar services if declared
+                sidecars = self._build_additional_services(service_id, service_config, schema)
+                for sidecar_id, sidecar_service in sidecars.items():
+                    self.services[sidecar_id] = sidecar_service
             else:
                 # Use legacy generation
                 compose_service = self._generate_service_legacy(service_id, service_config)
-
-            if compose_service:
-                self.services[service_id] = compose_service
+                if compose_service:
+                    self.services[service_id] = compose_service
 
         # Note: the top-level "version" key is obsolete in the Compose
         # Specification and triggers a warning in Docker Compose v2+.

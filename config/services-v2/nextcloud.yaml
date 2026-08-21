@@ -96,38 +96,11 @@ fields:
       - 1G
       - 2G
 
-  - key: enable_preview_generator
-    label: Enable preview generator
-    type: boolean
-    description: Enable preview generation for files (requires more resources)
-    default: true
-
   - key: enable_office_integration
     label: Enable office integration
     type: boolean
     description: Enable Collabora Online for document editing
     default: false
-
-  - key: enable_talk
-    label: Enable Talk (Video Chat)
-    type: boolean
-    description: Enable Nextcloud Talk for video/audio calls
-    default: false
-
-  - key: turn_server
-    label: TURN server
-    type: string
-    description: TURN server for Talk (required for NAT traversal)
-    placeholder: turn:turn.example.com:3478
-    show_if: 'enable_talk == true'
-
-  - key: turn_secret
-    label: TURN server secret
-    type: password
-    description: Shared secret for TURN server authentication
-    show_if: 'enable_talk == true'
-    generate: true
-    length: 64
 
   - key: trusted_proxies
     label: Trusted proxies
@@ -209,6 +182,21 @@ compose:
       from_field: memory_limit
     - key: PHP_UPLOAD_LIMIT
       from_field: max_upload_size
+    - key: TRUSTED_PROXIES
+      from_field: trusted_proxies
+      condition: 'trusted_proxies != ""'
+    - key: MAIL_SMTPSHOST
+      from_field: mail_server
+      condition: 'mail_server != ""'
+    - key: MAIL_SMTPPORT
+      from_field: mail_port
+      condition: 'mail_server != ""'
+    - key: MAIL_SMTPNAME
+      from_field: mail_username
+      condition: 'mail_server != ""'
+    - key: MAIL_SMTPPASSWORD
+      from_field: mail_password
+      condition: 'mail_server != ""'
   
   labels:
     - "traefik.enable=true"
@@ -221,7 +209,7 @@ compose:
     - "traefik.http.routers.nextcloud.middlewares=nextcloud-caldav"
   
   depends_on:
-    postgres:
+    postgresql:
       condition: service_healthy
     redis:
       condition: service_healthy
@@ -292,15 +280,11 @@ defaults:
     http_port: 8081
     max_upload_size: 256M
     memory_limit: 256M
-    enable_preview_generator: false
     enable_office_integration: false
-    enable_talk: false
     enabled: false
   prod:
     http_port: 8081
     max_upload_size: 2G
     memory_limit: 1G
-    enable_preview_generator: true
     enable_office_integration: true
-    enable_talk: false
     enabled: true

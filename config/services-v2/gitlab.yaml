@@ -1,7 +1,7 @@
 id: gitlab
-name: Gitlab
+name: GitLab
 category: DevOps
-description: gitlab service
+description: Enterprise DevOps platform for source code management, CI/CD, and code review
 maturity: stable
 required_capabilities: []
 dependencies:
@@ -9,17 +9,35 @@ dependencies:
 - redis
 fields:
 - key: enabled
-  label: Enable Gitlab
+  label: Enable GitLab
   type: boolean
-  description: Enable Gitlab service
-  default: true
+  description: Enable GitLab service
+  default: false
   required: true
 compose:
-  image: gitlab:latest
+  image: gitlab/gitlab-ce:latest
   container_name: gitlab
   restart: unless-stopped
+  ports:
+  - "8084:80"
+  volumes:
+  - gitlab-config:/etc/gitlab
+  - gitlab-logs:/var/log/gitlab
+  - gitlab-data:/var/opt/gitlab
+  networks:
+  - traefik
+  labels:
+  - traefik.enable=true
+  - traefik.http.routers.gitlab.rule=Host(`gitlab.${DOMAIN}`)
+  - traefik.http.routers.gitlab.tls.certresolver=letsencrypt
+  - traefik.http.services.gitlab.loadbalancer.server.port=80
+  depends_on:
+    postgresql:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
 defaults:
   dev:
-    enabled: true
+    enabled: false
   prod:
-    enabled: true
+    enabled: false
