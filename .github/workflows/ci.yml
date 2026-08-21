@@ -45,6 +45,14 @@ jobs:
       - name: schema lint (dead fields + broken dependencies)
         run: labctl lint-schemas
 
+      # docs/services/ and the README table are generated from the schemas, so a
+      # schema change without a `labctl docs` run is drift. Same job as the other
+      # linters: labctl is already installed here.
+      - name: docs drift (labctl docs must be a no-op)
+        run: |
+          labctl docs
+          git diff --exit-code docs/ README.md
+
   # ── Security scanning ────────────────────────────────────────────────────────
   security:
     name: Security (bandit + pip-audit)

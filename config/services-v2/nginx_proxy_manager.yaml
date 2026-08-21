@@ -1,6 +1,6 @@
 id: nginx_proxy_manager
 name: Nginx Proxy Manager
-category: Networking
+category: Networking & DNS
 description: Web-based reverse proxy management with automatic SSL certificates
 maturity: stable
 required_capabilities: []

@@ -1,6 +1,6 @@
 id: grafana
 name: Grafana
-category: Observability
+category: Monitoring
 description: Beautiful dashboards and visualization for monitoring data
 maturity: stable
 required_capabilities: []

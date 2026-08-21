@@ -1,6 +1,6 @@
 id: prometheus
 name: Prometheus
-category: Observability
+category: Monitoring
 description: Time-series database and monitoring system for metrics collection
 maturity: stable
 required_capabilities: []

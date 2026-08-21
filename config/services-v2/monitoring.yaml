@@ -1,7 +1,7 @@
 # Monitoring Stack - Service Schema v2
 id: monitoring
 name: Monitoring Stack
-category: Monitoring & Observability
+category: Monitoring
 description: Prometheus, Grafana, and AlertManager for comprehensive monitoring
 maturity: stable
 required_capabilities: []

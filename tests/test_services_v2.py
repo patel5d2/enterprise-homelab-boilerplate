@@ -74,32 +74,26 @@ class TestServicesV2:
             assert "grafana" in resolved, "Resolving Grafana should include Grafana itself"
 
     def test_service_categories(self):
-        """Test that services have proper categories"""
+        """Every schema sits in one of the canonical buckets.
+
+        Pinning the set, not per-service names: near-duplicates ("Monitoring",
+        "Observability", "Monitoring & Observability") split the wizard into a
+        dozen one-service groups and the README table with it.
+        """
         schemas = load_service_schemas(SERVICES_V2_DIR)
 
-        expected_categories = {
-            "traefik": "Core Infrastructure",
-            "postgresql": "Core Infrastructure",
-            "redis": "Core Infrastructure",
-            "grafana": "Observability",
-            "prometheus": "Observability",
-            "gitlab": "DevOps",
-            "jenkins": "DevOps",
-            "bookstack": "Productivity",
-            "n8n": "Automation",
-            "nginx_proxy_manager": "Networking",
-            "uptime_kuma": "Monitoring",
-            "glance": "Dashboard",
-            "mongodb": "Core Infrastructure",
+        canonical = {
+            "Core Infrastructure",
+            "Monitoring",
+            "Security & Secrets",
+            "Storage & Collaboration",
+            "Networking & DNS",
+            "Dev & CI/CD",
+            "Dashboards",
         }
 
-        for service_id, expected_category in expected_categories.items():
-            if service_id in schemas:
-                actual_category = schemas[service_id].category
-                assert actual_category == expected_category, (
-                    f"Service {service_id} should be in category "
-                    f"'{expected_category}', got '{actual_category}'"
-                )
+        used = {s.category for s in schemas.values()}
+        assert used <= canonical, f"Non-canonical categories: {sorted(used - canonical)}"
 
     def test_service_ids_valid_format(self):
         """Test that all service IDs use valid format (lowercase, underscores)"""

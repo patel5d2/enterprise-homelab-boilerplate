@@ -58,33 +58,50 @@ graph TB
 
 | Category | Services |
 |---|---|
-| **Automation** | [n8n](docs/services/n8n.md) |
 | **Core Infrastructure** | [MongoDB](docs/services/mongodb.md), [PostgreSQL](docs/services/postgresql.md), [Redis](docs/services/redis.md), [Traefik](docs/services/traefik.md) |
-| **Dashboard** | [Glance Dashboard](docs/services/glance.md) |
-| **DevOps** | [GitLab](docs/services/gitlab.md), [Jenkins](docs/services/jenkins.md) |
-| **Monitoring** | [Uptime Kuma](docs/services/uptime_kuma.md) |
-| **Monitoring & Observability** | [Monitoring Stack](docs/services/monitoring.md) |
-| **Networking** | [Nginx Proxy Manager](docs/services/nginx_proxy_manager.md) |
-| **Networking & DNS** | [Pi-hole](docs/services/pihole.md) |
-| **Observability** | [Grafana](docs/services/grafana.md), [Prometheus](docs/services/prometheus.md) |
-| **Productivity** | [BookStack](docs/services/bookstack.md) |
+| **Dashboards** | [Glance Dashboard](docs/services/glance.md) |
+| **Dev & CI/CD** | [GitLab](docs/services/gitlab.md), [Jenkins](docs/services/jenkins.md), [n8n](docs/services/n8n.md) |
+| **Monitoring** | [Grafana](docs/services/grafana.md), [Monitoring Stack](docs/services/monitoring.md), [Prometheus](docs/services/prometheus.md), [Uptime Kuma](docs/services/uptime_kuma.md) |
+| **Networking & DNS** | [Nginx Proxy Manager](docs/services/nginx_proxy_manager.md), [Pi-hole](docs/services/pihole.md) |
 | **Security & Secrets** | [Vaultwarden](docs/services/vaultwarden.md) |
-| **Storage & Collaboration** | [Nextcloud](docs/services/nextcloud.md) |
+| **Storage & Collaboration** | [BookStack](docs/services/bookstack.md), [Nextcloud](docs/services/nextcloud.md) |
 <!-- labctl:services end -->
 
 ## 🎮 CLI Reference
 
 ```
-labctl init       — Interactive service setup wizard
-labctl init -s postgresql  — Reconfigure one service only
-labctl doctor     — Post-install health check
-labctl build      — Generate Docker Compose files
-labctl deploy     — Start services
-labctl status     — Show running services
-labctl validate   — Validate config.yaml
-labctl logs       — Tail service logs
-labctl stop       — Stop all services
+labctl init                    — Interactive service setup wizard
+labctl init -p minimal         — Enable a preset stack (minimal, monitoring, collab, dev)
+labctl init -s postgresql      — Reconfigure one service only
+labctl add --from-compose URL  — Import a new service from an upstream compose file
+labctl doctor                  — Post-install health check
+labctl build                   — Generate Docker Compose files (--fix resolves port/host clashes)
+labctl deploy                  — Start services and wait until healthy
+labctl status                  — Show running services
+labctl validate                — Validate config.yaml
+labctl lint-schemas            — Check service schemas for dead fields and bad dependencies
+labctl docs                    — Regenerate docs/services/ from the schemas
+labctl logs                    — Tail service logs
+labctl stop                    — Stop all services
 ```
+
+## 🎁 Preset Stacks
+
+Skip the wizard — one command gives a working stack:
+
+```bash
+labctl init --preset minimal && labctl build && labctl deploy
+```
+
+| Preset | Services |
+|---|---|
+| `minimal` | Traefik + Uptime Kuma — the smallest useful lab |
+| `monitoring` | Traefik, Prometheus, Grafana, Uptime Kuma |
+| `collab` | Traefik, Nextcloud, Vaultwarden, BookStack |
+| `dev` | Traefik, PostgreSQL, Redis, monitoring (staging certs) |
+
+Drop a `config/presets/<name>.yaml` (`{profile, services: [ids], overrides: {}}`) to add
+your own, or to override a built-in of the same name.
 
 ## 📚 Documentation
 

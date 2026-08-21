@@ -177,9 +177,7 @@ def _table(schemas: Dict[str, ServiceSchema], prefix: str = "") -> str:
 def _patch_readme(readme: Path, schemas: Dict[str, ServiceSchema]) -> None:
     text = readme.read_text()
     if START not in text or END not in text:
-        raise HomeLabError(
-            f"{readme} has no service table markers — add {START} / {END} around it"
-        )
+        raise HomeLabError(f"{readme} has no service table markers — add {START} / {END} around it")
     head, rest = text.split(START, 1)
     _, tail = rest.split(END, 1)
     table = _table(schemas, prefix="docs/services/")
@@ -205,4 +203,3 @@ def _self_check() -> None:
 
 if __name__ == "__main__":
     _self_check()
-

@@ -5,22 +5,13 @@
 
 | Category | Services |
 |---|---|
-| **Automation** | [n8n](n8n.md) |
 | **Core Infrastructure** | [MongoDB](mongodb.md), [PostgreSQL](postgresql.md), [Redis](redis.md), [Traefik](traefik.md) |
-| **Dashboard** | [Glance Dashboard](glance.md) |
-| **DevOps** | [GitLab](gitlab.md), [Jenkins](jenkins.md) |
-| **Monitoring** | [Uptime Kuma](uptime_kuma.md) |
-| **Monitoring & Observability** | [Monitoring Stack](monitoring.md) |
-| **Networking** | [Nginx Proxy Manager](nginx_proxy_manager.md) |
-| **Networking & DNS** | [Pi-hole](pihole.md) |
-| **Observability** | [Grafana](grafana.md), [Prometheus](prometheus.md) |
-| **Productivity** | [BookStack](bookstack.md) |
+| **Dashboards** | [Glance Dashboard](glance.md) |
+| **Dev & CI/CD** | [GitLab](gitlab.md), [Jenkins](jenkins.md), [n8n](n8n.md) |
+| **Monitoring** | [Grafana](grafana.md), [Monitoring Stack](monitoring.md), [Prometheus](prometheus.md), [Uptime Kuma](uptime_kuma.md) |
+| **Networking & DNS** | [Nginx Proxy Manager](nginx_proxy_manager.md), [Pi-hole](pihole.md) |
 | **Security & Secrets** | [Vaultwarden](vaultwarden.md) |
-| **Storage & Collaboration** | [Nextcloud](nextcloud.md) |
-
-## Automation
-
-- [n8n](n8n.md) — Visual workflow automation platform for connecting apps and services
+| **Storage & Collaboration** | [BookStack](bookstack.md), [Nextcloud](nextcloud.md) |
 
 ## Core Infrastructure
 
@@ -29,39 +20,27 @@
 - [Redis](redis.md) — In-memory data structure store used as database, cache, and message broker
 - [Traefik](traefik.md) — Modern reverse proxy with automatic SSL certificates and load balancing
 
-## Dashboard
+## Dashboards
 
 - [Glance Dashboard](glance.md) — Beautiful and minimal dashboard for your home lab services
 
-## DevOps
+## Dev & CI/CD
 
 - [GitLab](gitlab.md) — Enterprise DevOps platform for source code management, CI/CD, and code review
 - [Jenkins](jenkins.md) — Open source automation server for continuous integration and deployment
+- [n8n](n8n.md) — Visual workflow automation platform for connecting apps and services
 
 ## Monitoring
 
-- [Uptime Kuma](uptime_kuma.md) — Beautiful and modern uptime monitoring with notifications
-
-## Monitoring & Observability
-
+- [Grafana](grafana.md) — Beautiful dashboards and visualization for monitoring data
 - [Monitoring Stack](monitoring.md) — Prometheus, Grafana, and AlertManager for comprehensive monitoring
-
-## Networking
-
-- [Nginx Proxy Manager](nginx_proxy_manager.md) — Web-based reverse proxy management with automatic SSL certificates
+- [Prometheus](prometheus.md) — Time-series database and monitoring system for metrics collection
+- [Uptime Kuma](uptime_kuma.md) — Beautiful and modern uptime monitoring with notifications
 
 ## Networking & DNS
 
+- [Nginx Proxy Manager](nginx_proxy_manager.md) — Web-based reverse proxy management with automatic SSL certificates
 - [Pi-hole](pihole.md) — Network-wide ad blocking and local DNS server
-
-## Observability
-
-- [Grafana](grafana.md) — Beautiful dashboards and visualization for monitoring data
-- [Prometheus](prometheus.md) — Time-series database and monitoring system for metrics collection
-
-## Productivity
-
-- [BookStack](bookstack.md) — Self-hosted documentation and wiki platform with rich editing features
 
 ## Security & Secrets
 
@@ -69,4 +48,5 @@
 
 ## Storage & Collaboration
 
+- [BookStack](bookstack.md) — Self-hosted documentation and wiki platform with rich editing features
 - [Nextcloud](nextcloud.md) — Self-hosted cloud storage and collaboration platform
